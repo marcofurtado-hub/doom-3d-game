@@ -52,6 +52,20 @@ What v2 adds, visuals only:
   bounce point on a ricochet. Bullets move in steps of at most 0.3 units, so fast rounds cannot pass through
   walls or monsters between frames. Body hits spray blood instead of a white puff. Rockets are a bit faster
   (42); the flamethrower, lasers and monster projectiles are unchanged.
+- **Arenas 20% bigger (60x42) with different ground levels**: stepped mounds, daises and hills made of
+  nested slabs 0.4 high, so they can be walked up from any side. A bandstand on a hill and corner terraces in
+  the square, the vault at the top of a staircase in the bank, altars in the dungeon, loading docks in the
+  butcher shop, a corner office on a dais, five hills in the forest. Furniture, trees and props stand on
+  whatever ground is under them. Player and monsters walk up and down the steps, shots and beams hit or clear
+  the slabs by height, monsters aim up or down at the player, and pickups sit on top of the ground.
+- **Monster animation**: legs and arms swing from the hip and shoulder, bodies bob, lean into the run and
+  sway; flyers hover and wobble; the skull's jaw chatters and the cacodemon opens its mouth before spitting;
+  melee monsters lunge and claw while in reach; a hit makes them flinch back. Each monster is a slightly
+  different size (visual only), and spins up out of the ground when it spawns.
+- **Deaths**: the body topples backwards and sinks while voxel gibs in its colours fly, bounce and settle
+  (one instanced mesh, up to 180 gibs). Bosses throw a lot more.
+- **First-person gun**: stronger walk bob, sway that lags behind turning, a dip on jumping and landing, and the
+  gun comes up from below when you switch weapons.
 - **World-space wall UVs**, so bricks keep the same size on every wall instead of stretching.
 - **Gun detail pass**: a 16px worn-metal texture over the vertex colours plus extra voxels (vents, rivets,
   hazard stripes, indicator lights). Still 2 draw calls per gun.
