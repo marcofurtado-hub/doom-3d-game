@@ -270,6 +270,7 @@ import * as THREE from 'three';
 import { biomeTextures, loadAssets, skyDome } from './js/textures.js';
 await loadAssets(new URL('./assets/', import.meta.url).href);
 let _themeFog = 0x000000;
+var _dbgH=0; // debug camera lift (?debug only)
 
 // ===== THREE.JS SETUP =====
 const renderer = new THREE.WebGLRenderer({antialias:false, powerPreference:'high-performance'});
@@ -342,7 +343,7 @@ function releaseBulletLight(l){}
 function hitFlashFX(x, z, color){}
 
 // ===== ARENA =====
-const AW = 50, AH = 35; // world units
+const AW = 60, AH = 42; // world units ([v2] 20% bigger than v1's 50x35)
 const WALL_H = 5, WALL_T = 1.5;
 
 // ===== TINY PIXEL TEXTURES =====
@@ -476,15 +477,17 @@ mkWall(WALL_T,WALL_H,AH, AW/2,WALL_H/2,0);   // east
 let innerWalls=[], innerWallMeshes=[];
 // [v2] one place per wave. Piece fields: h = height (default full), t = decor type, inv = collider with no wall
 // mesh (the decor draws it), ghost = decor only, nm = not mirrored.
+// a stepped mound: n nested slabs, each 0.4 higher and 0.9 narrower per side, so it can be walked up from any side
+const _mound=(x,z,w,d,n,nm)=>Array.from({length:n},(_,i)=>({x,z,w:w+(n-1-i)*1.8,d:d+(n-1-i)*1.8,h:(i+1)*0.4,plat:1,nm}));
 const _forestLayout=(()=>{
     let sd=11;const r=()=>(sd=(sd*16807)%2147483647)/2147483647;
-    const out=[{x:-16,z:-9,w:5,d:4,t:'cabin',nm:1}];
-    const ok=(x,z,m)=>!(Math.abs(x)<4&&Math.abs(z)<4)&&out.every(o=>Math.abs(o.x-x)>m+o.w/2||Math.abs(o.z-z)>m+o.d/2);
-    const put=(n,mk,m)=>{for(let i=0,t=0;i<n&&t<600;t++){const x=Math.round((r()-.5)*420)/10,z=Math.round((r()-.5)*270)/10;if(ok(x,z,m)){out.push({x,z,nm:1,...mk(r())});i++;}}};
-    put(30,()=>({w:.9,d:.9,t:'tree',inv:1}),2.3);
-    put(6,q=>({w:1.2+q,d:1+q*.6,h:.8+q*.8,t:'rock',inv:1}),1.8);
-    put(5,q=>q>.5?{w:3,d:.7,h:.7,t:'log',inv:1}:{w:.7,d:3,h:.7,t:'log',inv:1},2);
-    put(12,()=>({w:.4,d:.4,t:'mush',ghost:1}),.8);
+    const out=[..._mound(-17,9,5,4,4,1),..._mound(16,-10,4,5,3,1),..._mound(19,11,6,4,2,1),..._mound(-12,-13,7,3,2,1),..._mound(2,14,4,3,3,1),{x:-21,z:-5,w:5,d:4,t:'cabin',nm:1}];
+    const ok=(x,z,m)=>!(Math.abs(x)<4&&Math.abs(z)<4)&&out.every(o=>o.plat||Math.abs(o.x-x)>m+o.w/2||Math.abs(o.z-z)>m+o.d/2);
+    const put=(n,mk,m)=>{for(let i=0,t=0;i<n&&t<900;t++){const x=Math.round((r()-.5)*520)/10,z=Math.round((r()-.5)*340)/10;if(ok(x,z,m)){out.push({x,z,nm:1,...mk(r())});i++;}}};
+    put(40,()=>({w:.9,d:.9,t:'tree',inv:1}),2.3);
+    put(8,q=>({w:1.2+q,d:1+q*.6,h:.8+q*.8,t:'rock',inv:1}),1.8);
+    put(6,q=>q>.5?{w:3,d:.7,h:.7,t:'log',inv:1}:{w:.7,d:3,h:.7,t:'log',inv:1},2);
+    put(16,()=>({w:.4,d:.4,t:'mush',ghost:1}),.8);
     return out;
 })();
 const _desk=(x,z)=>({x,z,w:2.2,d:1,h:.85,t:'desk',inv:1});
@@ -505,17 +508,22 @@ const MAZE_LAYOUTS=[
     [{x:7,z:4,w:7,d:.5,h:1.3},_desk(5.9,4.75),_desk(8.1,4.75),
      {x:17,z:4,w:7,d:.5,h:1.3},_desk(15.9,4.75),_desk(18.1,4.75),
      {x:7,z:11,w:7,d:.5,h:1.3},_desk(7,11.75),{x:17,z:11,w:7,d:.5,h:1.3},_desk(17,11.75),
+     ..._mound(25,15.5,6,5,2),_desk(25,15.5),..._mound(12,7.6,4,3,1),..._mound(0,17.5,14,3,1),
+     {x:25.5,z:4,w:5,d:.5,h:1.3},_desk(25.5,4.75),{x:26,z:9.5,w:1.5,d:1.5},
      {x:13,z:0,w:1.5,d:1.5},{x:21,z:0,w:1.2,d:1,h:1.1,t:'copier',inv:1},{x:0,z:9,w:.8,d:.8,h:1.8,t:'plant',inv:1},{x:21.5,z:14,w:.8,d:.8,h:1.8,t:'plant',inv:1}],
     // 1 BUTCHER: counters, meat rails, cold rooms
     [{x:8,z:5,w:8,d:1.2,h:1,t:'counter'},{x:19,z:4,w:1.2,d:6,h:1,t:'counter'},
      {x:11,z:11,w:14,d:.2,t:'rail',ghost:1},{x:5,z:11,w:1,d:1,t:'carcass',inv:1},{x:9,z:11,w:1,d:1,t:'carcass',inv:1},{x:13,z:11,w:1,d:1,t:'carcass',inv:1},{x:17,z:11,w:1,d:1,t:'carcass',inv:1},
+     ..._mound(26,0,5,12,2),..._mound(0,18,16,3,2),{x:26,z:3.5,w:1.4,d:1.4,h:.9,t:'block',inv:1},{x:26,z:13,w:3,d:1.2,h:1,t:'counter'},{x:8,z:16.5,w:1,d:1,t:'carcass',inv:1},
      {x:21,z:13.5,w:3,d:3},{x:13.5,z:0,w:1.4,d:1.4,h:.9,t:'block',inv:1},{x:0,z:7,w:1,d:1,t:'carcass',inv:1}],
     // 2 BANK: teller line, columns, vaults
     [{x:9,z:9,w:12,d:1,h:1.2,t:'teller'},{x:20,z:0,w:1,d:5,h:1.2,t:'teller'},
      {x:6,z:4,w:1.4,d:1.4,t:'column'},{x:13,z:4,w:1.4,d:1.4,t:'column'},{x:20,z:6,w:1.4,d:1.4,t:'column'},
-     {x:0,z:13.5,w:6,d:3,t:'vault'},{x:5.5,z:13.5,w:1.2,d:.8,h:.5,t:'gold',inv:1},{x:20,z:12.5,w:1.2,d:.8,h:.5,t:'gold',inv:1},{x:12,z:13,w:.8,d:1.2,h:.5,t:'gold',inv:1}],
+     ..._mound(0,17,12,6,3),{x:0,z:17.5,w:6,d:3,t:'vault'},{x:4.6,z:16,w:1.2,d:.8,h:.5,t:'gold',inv:1},{x:20,z:12.5,w:1.2,d:.8,h:.5,t:'gold',inv:1},{x:12,z:15,w:.8,d:1.2,h:.5,t:'gold',inv:1},
+     ..._mound(26.5,0,3,7,2),{x:26,z:7,w:1.4,d:1.4,t:'column'},{x:26,z:14,w:1.4,d:1.4,t:'column'},{x:14,z:14,w:6,d:1,h:1.2,t:'teller'}],
     // 3 TOWN SQUARE: fountain, bandstand, benches, lamps, trees, parked cars, hedges
-    [{x:0,z:9,w:4,d:4,h:.7,t:'fountain',inv:1,nm:1},{x:0,z:-9,w:4,d:4,h:.6,t:'stand',inv:1,nm:1},
+    [..._mound(0,-12,6,6,3,1),..._mound(25,16,6,5,2),{x:25,z:16,w:.9,d:.9,t:'tree',inv:1},{x:27,z:8,w:.5,d:.5,t:'lamp',inv:1},{x:26,z:3,w:2,d:.7,h:.5,t:'bench',inv:1},
+     {x:0,z:11,w:4,d:4,h:.7,t:'fountain',inv:1,nm:1},{x:0,z:-12,w:4,d:4,h:.6,t:'stand',inv:1,nm:1},{x:-24,z:10,w:1.9,d:4,h:1.3,t:'car',inv:1,nm:1},
      {x:6,z:4,w:2,d:.7,h:.5,t:'bench',inv:1},{x:4.5,z:11,w:.7,d:2,h:.5,t:'bench',inv:1},
      {x:9,z:7.5,w:.5,d:.5,t:'lamp',inv:1},{x:21,z:13.5,w:.5,d:.5,t:'lamp',inv:1},{x:15,z:0,w:.5,d:.5,t:'lamp',inv:1},
      {x:14,z:11,w:.9,d:.9,t:'tree',inv:1},{x:21,z:5,w:.9,d:.9,t:'tree',inv:1},
@@ -525,8 +533,9 @@ const MAZE_LAYOUTS=[
     _forestLayout,
     // 5 DUNGEON: maze with barred cells
     [{x:4,z:4,w:1,d:4},{x:9,z:0,w:4,d:1},{x:13,z:5,w:1,d:5},{x:18,z:2,w:4,d:1},{x:20,z:10,w:3,d:1},
-     {x:8,z:11,w:5,d:.5,h:3.2,t:'bars',inv:1},{x:16.5,z:12.5,w:.5,d:5,h:3.2,t:'bars',inv:1},
-     {x:0,z:10,w:.8,d:.8,h:.8,t:'brazier',inv:1},{x:22,z:6,w:.8,d:.8,h:.8,t:'brazier',inv:1},
+     ..._mound(0,16,8,5,3),..._mound(25,9,5,5,2),{x:26,z:16.5,w:4,d:1},{x:25.5,z:0,w:1,d:5},{x:25,z:9,w:.8,d:.8,h:.8,t:'brazier',inv:1},
+     {x:9.5,z:11,w:5,d:.5,h:3.2,t:'bars',inv:1},{x:16.5,z:12.5,w:.5,d:5,h:3.2,t:'bars',inv:1},
+     {x:0,z:16,w:.8,d:.8,h:.8,t:'brazier',inv:1},{x:22,z:6,w:.8,d:.8,h:.8,t:'brazier',inv:1},
      {x:11,z:7,w:1,d:1,t:'skulls',ghost:1},{x:5,z:13.5,w:1,d:1,t:'skulls',ghost:1},{x:20,z:13.5,w:1,d:1,t:'skulls',ghost:1}],
 ];
 // --- [v2] voxel decor for the pieces above. a(...) adds a lit box, g(...) a glowing one, in piece-local
@@ -611,10 +620,10 @@ const _decorLit=new THREE.MeshLambertMaterial({vertexColors:true}),_decorGlow=ne
 function buildDecor(pieces){
     _decor.forEach(m=>{scene.remove(m);m.geometry.dispose();});_decor=[];
     const lit=[],glow=[];
-    for(const {def,x,z} of pieces){
+    for(const {def,x,z,by} of pieces){
         const fn=DECOR[def.t];if(!fn)continue;
         const X=_pxf(def,x,z),rot=X.rot,L=X.L,T=X.T;
-        const mk=arr=>(w,h,d,c,lx,y,lz)=>{const [wx,wz]=X.map(lx,lz);arr.push(rot?[d,h,w,c,wx,y,wz]:[w,h,d,c,wx,y,wz]);};
+        const mk=arr=>(w,h,d,c,lx,y,lz)=>{const [wx,wz]=X.map(lx,lz);arr.push(rot?[d,h,w,c,wx,y+by,wz]:[w,h,d,c,wx,y+by,wz]);};
         const q=Math.abs(Math.sin(x*12.9898+z*78.233)*43758.5453)%1;
         fn(mk(lit),mk(glow),L,T,def.h||WALL_H,q,x,z);
     }
@@ -626,27 +635,41 @@ function buildDecor(pieces){
 // One shared Lambert material for all inner walls
 
 const innerWallMat=new THREE.MeshLambertMaterial({map:innerWallTex,color:0xffffff,emissive:0x1a0808});
+// [v2] raised ground (mounds, daises, stepped hills) uses the floor texture at world scale
+const platMat=new THREE.MeshLambertMaterial({color:0xd4d4dc});
+// highest platform top under a point (0 on the plain floor)
+function terrainH(x,z){let g=0;for(const w of innerWalls)if(w.plat&&w.h>g&&Math.abs(x-w.x)<=w.w/2&&Math.abs(z-w.z)<=w.d/2)g=w.h;return g;}
 function genMaze3D(idx){
     innerWallMeshes.forEach(m=>{scene.remove(m);m.geometry.dispose();});
     innerWallMeshes=[];innerWalls=[];
     const li=(typeof idx==='number'?idx:0)%MAZE_LAYOUTS.length,layout=MAZE_LAYOUTS[li],pieces=[];_decorIdx=li;
-    for(const def of layout){
+    // pass 0 lays the raised ground, pass 1 everything that may stand on it
+    for(let pass=0;pass<2;pass++)for(const def of layout){
+        if(!!def.plat!==(pass===0))continue;
         const positions=[];
         positions.push({x:def.x,z:def.z});
         if(!def.nm&&def.x!==0)positions.push({x:-def.x,z:def.z});
         if(!def.nm&&def.z!==0)positions.push({x:def.x,z:-def.z});
         if(!def.nm&&def.x!==0&&def.z!==0)positions.push({x:-def.x,z:-def.z});
         for(const pos of positions){
+            if(def.plat){
+                if(Math.abs(pos.x)+def.w/2>AW/2+1||Math.abs(pos.z)+def.d/2>AH/2+1)continue;
+                innerWalls.push({x:pos.x,z:pos.z,w:def.w,d:def.d,h:def.h,plat:true});
+                const m=new THREE.Mesh(worldBox(def.w,def.h,def.d),platMat);
+                m.position.set(pos.x,def.h/2,pos.z);scene.add(m);innerWallMeshes.push(m);
+                continue;
+            }
             if(Math.abs(pos.x)<3&&Math.abs(pos.z)<3)continue;
             if(Math.abs(pos.x)+def.w/2>AW/2-2)continue;
             if(Math.abs(pos.z)+def.d/2>AH/2-2)continue;
-            if(def.t)pieces.push({def,x:pos.x,z:pos.z});
+            const by=terrainH(pos.x,pos.z);                 // the piece stands on whatever ground is under its centre
+            if(def.t)pieces.push({def,x:pos.x,z:pos.z,by});
             if(def.ghost)continue;
             const wh0=def.h||WALL_H;
-            if(COLS[def.t]){const X=_pxf(def,pos.x,pos.z);for(const [lx,lz,lw,lt,h] of COLS[def.t](X.L,X.T,wh0)){const [cx,cz]=X.map(lx,lz);innerWalls.push(X.rot?{x:cx,z:cz,w:lt,d:lw,h}:{x:cx,z:cz,w:lw,d:lt,h});}}
-            else innerWalls.push({x:pos.x,z:pos.z,w:def.w,d:def.d,h:wh0});
+            if(COLS[def.t]){const X=_pxf(def,pos.x,pos.z);for(const [lx,lz,lw,lt,h] of COLS[def.t](X.L,X.T,wh0)){const [cx,cz]=X.map(lx,lz);innerWalls.push(X.rot?{x:cx,z:cz,w:lt,d:lw,h:h+by,by}:{x:cx,z:cz,w:lw,d:lt,h:h+by,by});}}
+            else innerWalls.push({x:pos.x,z:pos.z,w:def.w,d:def.d,h:wh0+by,by});
             if(def.inv)continue;
-            const wh=def.h||WALL_H;
+            const wh=Math.min(WALL_H,(def.h||WALL_H)+by);
             const m=new THREE.Mesh(worldBox(def.w,wh,def.d),innerWallMat);
             m.position.set(pos.x,wh/2,pos.z);
             scene.add(m);innerWallMeshes.push(m);
@@ -753,6 +776,8 @@ function applyTheme(i){
     setMat(floorMat,tx.floor,AW/4,AH/4,0x000000);
     setMat(wallMat,tx.wall,1,1,0x140808);
     setMat(innerWallMat,tx.inner,1,1,0x140808);
+    if(!tx.plat){tx.plat={map:tx.floor.map.clone(),emissiveMap:tx.floor.emissiveMap?tx.floor.emissiveMap.clone():null};tx.plat.map.needsUpdate=true;if(tx.plat.emissiveMap)tx.plat.emissiveMap.needsUpdate=true;}
+    setMat(platMat,tx.plat,1,1,0x000000);
     ceiling.visible=!!th.roof;         // indoor places keep a roof; the square and the forest are open to the sky
     _sky.visible=!th.roof;
     if(th.roof){ceilMat.color.setHex(0xffffff);setMat(ceilMat,tx.ceil,AW/4,AH/4,0x2a2420);} // faint self-light: a downward face only gets the dark ground tint
@@ -766,7 +791,7 @@ function applyTheme(i){
     hemiLight.color.setHex(th.sky);hemiLight.groundColor.setHex(th.ground);hemiLight.intensity=_hemiBase=th.hemi;
 }
 applyTheme(0);
-if(new URLSearchParams(location.search).has('debug')){window.__theme=applyTheme;window.__maze=i=>genMaze3D(i);window.__wep=i=>{unlockedWeapons[i]=true;pl.wep=i;};window.__god=()=>{pl.maxHp=pl.hp=1e6;};window.__spawn=(t,x,z)=>{const e=mkEnemy(t,x,z);e.spd=0;e.dmg=0;enemies.push(e);return e;};window.__boss=(i,x,z)=>{const e=mkBoss(i,x,z);e.spd=0;e.dmg=0;e.fRate=1e9;enemies.push(e);return e;};window.__look=(a,p)=>{pl.angle=a;pl.pitch=p||0;};window.__clear=()=>{enemies.forEach(e=>{if(e.mesh)scene.remove(e.mesh);});enemies.length=0;toSpawn=0;};Object.defineProperty(window,"__pl",{get:()=>pl});window.__en=()=>enemies;window.__snd=()=>SND;window.__real=()=>REAL;window.__mus=()=>_musEl;window.__sfx=()=>sfx;}
+if(new URLSearchParams(location.search).has('debug')){window.__theme=applyTheme;window.__maze=i=>genMaze3D(i);window.__wep=i=>{unlockedWeapons[i]=true;pl.wep=i;};window.__god=()=>{pl.maxHp=pl.hp=1e6;};window.__spawn=(t,x,z)=>{const e=mkEnemy(t,x,z);e.spd=0;e.dmg=0;enemies.push(e);return e;};window.__boss=(i,x,z)=>{const e=mkBoss(i,x,z);e.spd=0;e.dmg=0;e.fRate=1e9;enemies.push(e);return e;};window.__look=(a,p)=>{pl.angle=a;pl.pitch=p||0;};window.__clear=()=>{enemies.forEach(e=>{if(e.mesh)scene.remove(e.mesh);});enemies.length=0;toSpawn=0;};Object.defineProperty(window,"__pl",{get:()=>pl});window.__en=()=>enemies;window.__snd=()=>SND;window.__real=()=>REAL;window.__hold=()=>{phase='hold';toSpawn=0;};window.__camH=h=>{_dbgH=h;};window.__mus=()=>_musEl;window.__sfx=()=>sfx;}
 
 // [v2] segment vs padded wall box: entry t in [0,1], or -1
 function _segHit(x0,z0,x1,z1,w,pad){
@@ -781,7 +806,7 @@ const _wp={x:0,z:0};
 // If a wall blocks the way from e to (tx,tz), put the best corner to go round it in _wp and return true
 function steerAround(e,tx,tz){
     let best=null,bt=2;
-    for(const w of innerWalls){const t=_segHit(e.x,e.z,tx,tz,w,e.r*0.9);if(t>=0&&t<bt){bt=t;best=w;}}
+    for(const w of innerWalls){if(w.plat)continue;const t=_segHit(e.x,e.z,tx,tz,w,e.r*0.9);if(t>=0&&t<bt){bt=t;best=w;}} // raised ground is walked over, not round
     if(!best)return false;
     const pad=e.r+0.4;let bc=1e9;
     for(let i=0;i<4;i++){
@@ -789,7 +814,7 @@ function steerAround(e,tx,tz){
         if(Math.abs(cx)>HW-0.5||Math.abs(cz)>HH-0.5)continue;
         if(_segHit(e.x,e.z,cx,cz,best,e.r*0.5)>=0)continue;
         let inside=false;                                                             // corner buried in a neighbouring wall
-        for(const w of innerWalls)if(w!==best&&Math.abs(cx-w.x)<w.w/2+e.r*0.9&&Math.abs(cz-w.z)<w.d/2+e.r*0.9){inside=true;break;}
+        for(const w of innerWalls)if(w!==best&&!w.plat&&Math.abs(cx-w.x)<w.w/2+e.r*0.9&&Math.abs(cz-w.z)<w.d/2+e.r*0.9){inside=true;break;}
         if(inside)continue;
         const dc=Math.hypot(cx-e.x,cz-e.z);if(dc<0.3)continue;                       // already standing on it
         const c=dc+Math.hypot(tx-cx,tz-cz)+(_segHit(cx,cz,tx,tz,best,e.r*0.5)>=0?100:0); // prefer corners that see the target
@@ -798,10 +823,12 @@ function steerAround(e,tx,tz){
     return bc<1e9;
 }
 // [v2] height of the furniture top the player stands on (desks, cars, benches, the bandstand...), else 0
-function groundUnder(p){
-    let g=0;
+function groundUnder(p,platOnly){
+    let g=0;const py=p.y||0;
     for(const w of innerWalls){
-        if(w.h>1.7||Math.min(w.w,w.d)<0.75||p.y<w.h-0.3)continue;
+        if(w.plat){if(py<w.h-0.5)continue;                                   // a step is at most 0.5 high
+            if(Math.abs(p.x-w.x)<=w.w/2&&Math.abs(p.z-w.z)<=w.d/2&&w.h>g)g=w.h;continue;}
+        if(platOnly||w.h-(w.by||0)>1.7||Math.min(w.w,w.d)<0.75||py<w.h-0.3)continue;
         if(Math.abs(p.x-w.x)<w.w/2+p.r*0.4&&Math.abs(p.z-w.z)<w.d/2+p.r*0.4&&w.h>g)g=w.h;
     }
     return g;
@@ -810,7 +837,7 @@ function groundUnder(p){
 function colInnerWalls(e){
     const fy=e.y||0;
     for(const w of innerWalls){
-        if(fy>=w.h-0.05)continue; // above a low obstacle (jumping, or standing on it)
+        if(fy>=w.h-(w.plat?0.5:0.05))continue; // above a low obstacle, or a step low enough to walk up
         const hw=w.w/2,hd=w.d/2;
         const cx=Math.max(w.x-hw,Math.min(e.x,w.x+hw));
         const cz=Math.max(w.z-hd,Math.min(e.z,w.z+hd));
@@ -1937,6 +1964,53 @@ function bossDetail(idx,s,d,col2){
     }
 }
 
+// [v2] rotate a limb (one part or several) about a pivot at its top, like a hip or shoulder
+function _swing(p,a){
+    const parts=Array.isArray(p)?p:[p],f=parts[0],u=f.userData;
+    if(u.piv===undefined)u.piv=f.position.y+f.geometry.parameters.height/2;
+    for(const q of parts){const v=q.userData;if(v.by===undefined){v.by=q.position.y;v.bz=q.position.z;}
+        const dy=v.by-u.piv;q.rotation.x=a;q.position.y=u.piv+dy*Math.cos(a);q.position.z=v.bz+dy*Math.sin(a);}
+}
+// [v2] death: the body topples and sinks while voxel gibs fly (one instanced mesh for all gibs)
+const _corpses=[];
+const GIB_N=180,_gibMesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshLambertMaterial(),GIB_N),_gibs=[];
+_gibMesh.frustumCulled=false;_gibMesh.count=0;_gibMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(_gibMesh);
+const _gm=new THREE.Matrix4(),_gq=new THREE.Quaternion(),_ge=new THREE.Euler(),_gp=new THREE.Vector3(),_gs=new THREE.Vector3(),_gc=new THREE.Color();
+function spawnGibs(x,y,z,col,n,sc,gy){
+    const pal=[col,col,col,0x8a0c0c,0x5a0606,0xd8c8b0];
+    for(let i=0;i<n&&_gibs.length<GIB_N;i++){
+        const a=Math.random()*6.283,sp=1.5+Math.random()*5*sc;
+        _gibs.push({x:x+(Math.random()-.5)*.4*sc,y:y+(Math.random()-.5)*.6*sc,z:z+(Math.random()-.5)*.4*sc,vx:Math.cos(a)*sp,vy:3+Math.random()*6*sc,vz:Math.sin(a)*sp,
+            rx:Math.random()*6,ry:Math.random()*6,sx:(Math.random()-.5)*14,sy:(Math.random()-.5)*14,s:(0.09+Math.random()*0.14)*sc,life:1.3+Math.random()*1.2,c:pal[(Math.random()*pal.length)|0],gy});
+    }
+}
+function deathFX(e){
+    if(e._meshParts)for(const c of e._meshParts)c.material.emissive.setHex(c.userData.origEmissive||0);
+    _corpses.push({m:e.mesh,t:0,dir:Math.random()<0.5?1:-1,s:e.mesh.scale.x,y:e.mesh.position.y});
+    spawnGibs(e.x,(e.y||0)+(e.bodyTop||1.5)*0.55,e.z,e.col,e.boss?26:8,e.boss?1.9:1,e.y||0);
+}
+function updateDeathFX(dt){
+    for(let i=_corpses.length-1;i>=0;i--){const c=_corpses[i];c.t+=dt;
+        const k=Math.min(1,c.t/0.32),f=k*k;                                   // topple backwards, accelerating
+        c.m.rotation.x=f*1.5;c.m.rotation.z=c.dir*f*0.3;
+        if(c.t>0.32){const q=Math.min(1,(c.t-0.32)/0.6);c.m.position.y=c.y-q*0.35;const sc=c.s*(1-q*q);c.m.scale.set(sc,sc,sc);}
+        if(c.t>0.92){scene.remove(c.m);_corpses.splice(i,1);}
+    }
+    let n=0;
+    for(let i=_gibs.length-1;i>=0;i--){const g=_gibs[i];g.life-=dt;if(g.life<=0){_gibs.splice(i,1);continue;}
+        g.vy-=20*dt;g.x+=g.vx*dt;g.y+=g.vy*dt;g.z+=g.vz*dt;
+        const fl=g.gy+g.s/2;
+        if(g.y<fl){g.y=fl;if(g.vy<-1.5){g.vy*=-0.35;g.sx*=0.5;g.sy*=0.5;}else{g.vy=0;g.sx=g.sy=0;}g.vx*=0.6;g.vz*=0.6;}
+        if(Math.abs(g.x)>HW-0.1){g.vx*=-0.4;g.x=Math.sign(g.x)*(HW-0.1);}if(Math.abs(g.z)>HH-0.1){g.vz*=-0.4;g.z=Math.sign(g.z)*(HH-0.1);}
+        g.rx+=g.sx*dt;g.ry+=g.sy*dt;
+    }
+    for(const g of _gibs){const sc=g.s*Math.min(1,g.life/0.3);
+        _gp.set(g.x,g.y,g.z);_gq.setFromEuler(_ge.set(g.rx,g.ry,0));_gs.set(sc,sc,sc);_gm.compose(_gp,_gq,_gs);
+        _gibMesh.setMatrixAt(n,_gm);_gibMesh.setColorAt(n,_gc.setHex(g.c));n++;}
+    _gibMesh.count=n;
+    if(n){_gibMesh.instanceMatrix.needsUpdate=true;if(_gibMesh.instanceColor)_gibMesh.instanceColor.needsUpdate=true;}
+}
+
 // ===== ENTITY FACTORIES =====
 function mkEnemy(type,x,z){
     const d=EDEF[type];const hpM=1+(waveNum-1)*0.08;
@@ -1955,13 +2029,13 @@ function mkEnemy(type,x,z){
         const armR=mkBoxMesh(0.15,0.35,0.15,0xb02010);armR.position.set(0.28,0.68,0);mesh.add(armR);
         // Fireball hands
         const handL=mkBoxMesh(0.12,0.12,0.12,0xff6600,0xff6600);handL.position.set(-0.28,0.48,0);mesh.add(handL);
-        const handR=mkBoxMesh(0.12,0.12,0.12,0xff6600,0xff6600);handR.position.set(0.28,0.48,0);mesh.add(handR);
+        const handR=mkBoxMesh(0.12,0.12,0.12,0xff6600,0xff6600);handR.position.set(0.28,0.48,0);mesh.add(handR);mesh.userData.arms=[[armL,handL],[armR,handR]];
         legL=mkBoxMesh(0.15,0.35,0.15,0x901808);legL.position.set(-0.1,0.3,0);mesh.add(legL);
         legR=mkBoxMesh(0.15,0.35,0.15,0x901808);legR.position.set(0.1,0.3,0);mesh.add(legR);
     } else if(type==='skull'){
         // Floating skull - no body or legs
         const head=mkBoxMesh(0.35,0.3,0.3,0xd0c8b0);head.position.y=1.2;mesh.add(head);
-        const jaw=mkBoxMesh(0.3,0.12,0.25,0xa09080);jaw.position.set(0,1.0,0);mesh.add(jaw);
+        const jaw=mkBoxMesh(0.3,0.12,0.25,0xa09080);jaw.position.set(0,1.0,0);mesh.add(jaw);mesh.userData.jaw=jaw;
         const eL=mkBoxMesh(0.1,0.1,0.05,0xff2222,0xff2222);eL.position.set(-0.1,1.25,-0.16);mesh.add(eL);
         const eR=mkBoxMesh(0.1,0.1,0.05,0xff2222,0xff2222);eR.position.set(0.1,1.25,-0.16);mesh.add(eR);
     } else if(type==='demon'){
@@ -1978,7 +2052,7 @@ function mkEnemy(type,x,z){
         // Big red floating body, single green eye, no legs
         const body=mkBoxMesh(0.8,0.7,0.7,0xcc4444,0x220000);body.position.y=1.4;mesh.add(body);
         const eye=mkBoxMesh(0.25,0.25,0.1,0x44ff44,0x44ff44);eye.position.set(0,1.5,-0.36);mesh.add(eye);
-        const mouth=mkBoxMesh(0.3,0.1,0.1,0x440000);mouth.position.set(0,1.2,-0.36);mesh.add(mouth);
+        const mouth=mkBoxMesh(0.3,0.1,0.1,0x440000);mouth.position.set(0,1.2,-0.36);mesh.add(mouth);mesh.userData.mouth=mouth;
     } else if(type==='baron'){
         // Tall green humanoid with goat horns, hooves
         const head=mkBoxMesh(0.35,0.35,0.35,0x446622);head.position.y=1.35;mesh.add(head);
@@ -1988,13 +2062,13 @@ function mkEnemy(type,x,z){
         const eR=mkBoxMesh(0.1,0.1,0.05,d.eye,d.eye);eR.position.set(0.1,1.4,-0.18);mesh.add(eR);
         const torso=mkBoxMesh(0.5,0.5,0.3,0x446622);torso.position.y=0.9;mesh.add(torso);
         const armL=mkBoxMesh(0.18,0.45,0.18,0x446622);armL.position.set(-0.34,0.9,0);mesh.add(armL);
-        const armR=mkBoxMesh(0.18,0.45,0.18,0x446622);armR.position.set(0.34,0.9,0);mesh.add(armR);
+        const armR=mkBoxMesh(0.18,0.45,0.18,0x446622);armR.position.set(0.34,0.9,0);mesh.add(armR);mesh.userData.arms=[[armL],[armR]];
         legL=mkBoxMesh(0.2,0.45,0.2,0x2a3a12);legL.position.set(-0.12,0.3,0);mesh.add(legL);
         legR=mkBoxMesh(0.2,0.45,0.2,0x2a3a12);legR.position.set(0.12,0.3,0);mesh.add(legR);
     }
 
     if(ENEMY_DETAIL[type])_addDetail(mesh,type,ENEMY_DETAIL[type]); // [v2]
-    mesh.position.set(x,0,z);mesh.scale.set(0.01,0.01,0.01);
+    mesh.position.set(x,0,z);mesh.scale.set(0.01,0.01,0.01);mesh.rotation.order='YXZ';mesh.userData.vs=0.9+Math.random()*0.24; // [v2] every monster a slightly different size
     mesh.traverse(c=>{if(c.isMesh)c.castShadow=false;});
     mesh.add(mkBlobShadow(d.r*0.95));
     scene.add(mesh);
@@ -2175,7 +2249,7 @@ function mkBoss(idx,x,z){
     }
 
     {const bi=Math.min(idx,10);_addDetail(mesh,'boss'+bi,()=>bossDetail(bi,s,d,col2));} // [v2]
-    mesh.position.set(x,0,z);mesh.scale.set(0.01,0.01,0.01);
+    mesh.position.set(x,0,z);mesh.scale.set(0.01,0.01,0.01);mesh.rotation.order='YXZ';
     mesh.traverse(c=>{if(c.isMesh)c.castShadow=false;});
     mesh.add(mkBlobShadow(d.r*1.25));
     scene.add(mesh);
@@ -2192,7 +2266,8 @@ function mkBoss(idx,x,z){
         bodyTop:bossBodyTop, headY:bossBodyTop*0.82};
 }
 
-function mkBullet(x,z,a,spd,dmg,sz,color,enemy,ric=0,y=1.15,pit=0){
+function mkBullet(x,z,a,spd,dmg,sz,color,enemy,ric=0,y,pit=0){
+    if(y===undefined)y=1.15+(enemy?terrainH(x,z):0);
     const cp=Math.cos(pit),sp=Math.sin(pit);
     const mesh=getPooledBulletMesh(sz,color);
     mesh.position.set(x,y,z);scene.add(mesh);
@@ -2604,7 +2679,7 @@ function gunTipWorld(){
     const lx=0.26,ly=-0.2,lz=WEP_TIP_Z[pl.wep]||-0.85;
     return{
         x: pl.x + lx*(-sa) + ly*(-ca*sp) + lz*(-ca*cp),
-        y: 1.45  + ly*(cp)  + lz*(-sp),
+        y: 1.45 + (pl.sy||0) + ly*(cp)  + lz*(-sp),
         z: pl.z + lx*(ca)  + ly*(-sa*sp) + lz*(-sa*cp)
     };
 }
@@ -2653,7 +2728,7 @@ function playerShoot(){
                 const t=Math.max(0,Math.min(1,((en.x-sx)*lx+(en.z-sz)*lz)/(llen*llen)));
                 const px=sx+t*lx, pz=sz+t*lz;
                 const py=sy+t*(ey-sy);
-                if(Math.hypot(en.x-px,en.z-pz)<en.r+0.25 && py>0 && py<(en.boss?4:2.2)){
+                if(Math.hypot(en.x-px,en.z-pz)<en.r+0.25 && py>(en.y||0) && py<(en.y||0)+(en.boss?4:2.2)){
                     en.hp-=dmg;en.hitT=0.04;spawnDmgNum(en.x,en.z,dmg);emitP(en.x,en.z,w.color,1,1);
                     if(en.hp<=0)killEn(en);
                 }
@@ -2690,15 +2765,15 @@ function playerShoot(){
 
 function enShoot(e){
     const a=Math.atan2(pl.z-e.z,pl.x-e.x)+(Math.random()-0.5)*0.25;
-    const srcY=1.1,d=Math.hypot(pl.x-e.x,pl.z-e.z);
-    const pit=Math.atan2(1.3-srcY,d); // aim at player chest
+    const srcY=1.1+(e.y||0),d=Math.hypot(pl.x-e.x,pl.z-e.z);
+    const pit=Math.atan2(1.3+pl.y-srcY,d); // aim at player chest
     const b=mkBullet(e.x+Math.cos(a)*e.r,e.z+Math.sin(a)*e.r,a,9,e.dmg,0.12,0x50cc40,true,2,srcY,pit);
     b.life=5;bullets.push(b);
 }
 function bossShoot(e,n){
     const base=Math.atan2(pl.z-e.z,pl.x-e.x);
-    const srcY=1.2,d=Math.hypot(pl.x-e.x,pl.z-e.z);
-    const pit=Math.atan2(1.3-srcY,d);
+    const srcY=1.2+(e.y||0),d=Math.hypot(pl.x-e.x,pl.z-e.z);
+    const pit=Math.atan2(1.3+pl.y-srcY,d);
     for(let i=0;i<n;i++){const off=(i-Math.floor(n/2))*0.2;const a=base+off+(Math.random()-0.5)*0.12;
     const b=mkBullet(e.x+Math.cos(a)*e.r,e.z+Math.sin(a)*e.r,a,7.5,e.dmg*0.5,0.15,0xe03818,true,2,srcY,pit);
     b.life=6;bullets.push(b);}
@@ -2790,7 +2865,7 @@ function bloodExplosion(x,z,r){
         const col=darkReds[Math.floor(Math.random()*darkReds.length)];
         const sz=0.08+Math.random()*0.08;
         const mesh=getPooledParticleMesh(sz,col);
-        mesh.position.set(x+(Math.random()-0.5)*r*0.3,0.3+Math.random()*0.4,z+(Math.random()-0.5)*r*0.3);
+        mesh.position.set(x+(Math.random()-0.5)*r*0.3,terrainH(x,z)+0.3+Math.random()*0.4,z+(Math.random()-0.5)*r*0.3);
         scene.add(mesh);
         particles.push({alive:true,mesh,vx:Math.cos(a)*s,vy:1+Math.random()*2,vz:Math.sin(a)*s,life:0.3+Math.random()*0.3,ml:0.3+Math.random()*0.3});
     }
@@ -2823,6 +2898,7 @@ function bloodExplosion(x,z,r){
     if(z<-HH+wallDist) mkWallSplat(cl(x+(Math.random()-0.5)*2,-HW+0.3,HW-0.3),-HH-WALL_T/2+0.05,'z',cR(),0.2+Math.random()*0.3);
     // Inner walls - clamp splat position to wall's own extent so it doesn't float in air
     for(const w of innerWalls){
+        if(w.plat||w.h<2.5)continue; // not on steps or low furniture
         const hw=w.w/2,hd=w.d/2;
         const ddx=x-w.x,ddz=z-w.z;
         // only if enemy is close AND roughly in front of the wall face
@@ -2845,7 +2921,7 @@ function bloodExplosion(x,z,r){
 }
 
 function killEn(e){
-    e.alive=false;scene.remove(e.mesh);score+=e.sc*comboX;kills++;
+    e.alive=false;deathFX(e);score+=e.sc*comboX;kills++;
     combo++;comboT=1.5;comboX=Math.min(10,1+Math.floor(combo/4));
     bloodExplosion(e.x,e.z,e.r);sfx.death(e);
     if(Math.random()<0.1){for(let w=2;w<=WC;w++){if(unlockedWeapons[w])ammo[w]=Math.min(WEAP[w].maxAmmo,ammo[w]+Math.ceil(WEAP[w].maxAmmo*0.03));}}
@@ -2888,6 +2964,7 @@ function update(dt){
     if(state==='dead'||state==='won'){clicked=false;return;}
     clicked=false;
     updateScenery(dt); // [v2] flickering props + ambient specks
+    updateDeathFX(dt);
     if(paused)return;
     if(hitPause>0){hitPause-=dt;renderer.render(scene,camera);return;}
     gameTime+=dt;
@@ -2922,6 +2999,7 @@ function update(dt){
     pl.vy-=GRAVITY*dt;
     pl.y+=pl.vy*dt;
     if(pl.y<=gy){pl.y=gy;pl.vy=0;}
+    pl.sy=(pl.sy||0)+(pl.y-(pl.sy||0))*Math.min(1,dt*16); // eye height follows steps smoothly
     let spd=pl.spd;if(pl.dashT>0){spd=32;pl.dashT-=dt;}
     // dx/dz already have magnitude 0..1 (clamped above). Analog: partial joystick = slower.
     const mvL=Math.hypot(dx,dz);
@@ -2972,11 +3050,17 @@ function update(dt){
     updateFlashlight();
 
     // Rebuild FP weapon model when changing weapon
-    if(fpGunCurrent!==pl.wep)buildFPWeapon(pl.wep);
+    if(fpGunCurrent!==pl.wep){buildFPWeapon(pl.wep);pl.swT=0.22;} // [v2] new gun comes up from below
     // FP gun bob + recoil recovery (kick back along Z + tilt barrel up via rotation.x)
     const moving=(dx||dz)?1:0;
-    if(moving){fpGun.position.x=0.004*Math.sin(pl.walkPhase*2);fpGun.position.y=-0.008*Math.abs(Math.sin(pl.walkPhase));}
-    else{fpGun.position.x*=0.85;fpGun.position.y*=0.85;}
+    // [v2] walk bob, sway that lags behind turning, dip when landing/jumping, raise on weapon switch
+    pl.swT=Math.max(0,(pl.swT||0)-dt);
+    let _da=pl.angle-(pl._pa===undefined?pl.angle:pl._pa);pl._pa=pl.angle;if(_da>3)_da-=6.2832;if(_da<-3)_da+=6.2832;
+    pl.sway=(pl.sway||0)*0.86+Math.max(-0.1,Math.min(0.1,_da))*0.5;
+    pl.bob=(pl.bob||0)+(moving-(pl.bob||0))*Math.min(1,dt*10);
+    fpGun.position.x=0.014*Math.sin(pl.walkPhase)*pl.bob+pl.sway*0.2;
+    fpGun.position.y=-0.016*Math.abs(Math.sin(pl.walkPhase))*pl.bob-0.4*(pl.swT/0.22)-Math.max(-0.04,Math.min(0.04,pl.vy*0.004));
+    fpGun.rotation.y=pl.sway*0.7;
     fpGun.position.z*=0.82;      // Z kick recovery
     fpGun.rotation.x*=0.82;      // barrel-tilt recovery
 
@@ -3068,9 +3152,9 @@ function update(dt){
                 // bullets flying even slightly past the enemy now miss.
                 const hitR=e.r*0.75;
                 const bodyTop=e.bodyTop||(e.boss?3.8:1.7);
-                if(dst(b,e)<hitR&&b.y>=0.1&&b.y<=bodyTop){
+                if(dst(b,e)<hitR&&b.y>=0.1+(e.y||0)&&b.y<=bodyTop+(e.y||0)){
                     // Headshot: bullet Y within ±0.3 of stored headY → 2x dmg + gold pop
-                    const headshot=e.headY&&Math.abs(b.y-e.headY)<0.3;
+                    const headshot=e.headY&&Math.abs(b.y-(e.y||0)-e.headY)<0.3;
                     const hitDmg=headshot?b.dmg*2:b.dmg;
                     e.hp-=hitDmg;e.hitT=0.08;
                     spawnDmgNum(e.x,e.z,hitDmg,headshot);
@@ -3083,12 +3167,12 @@ function update(dt){
                 if(b.expl||b.fire){sfx.explode();explodeFX(b.x,b.z,b.blast);shake=Math.max(shake,0.2);for(const e2 of enemies){if(!e2.alive||e2.spawning||e2===e)continue;const dd=dst(b,e2);if(dd<b.blast){e2.hp-=b.dmg*0.6*(1-dd/b.blast);e2.hitT=0.08;if(e2.hp<=0)killEn(e2);}}}
                 b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};break;}}
             if(b.alive)for(const cr of crates){if(!cr.alive||cr.spawnT>0)continue;
-                if(dst(b,cr)<cr.r+b.sz&&b.y<1.0){
+                if(dst(b,cr)<cr.r+b.sz&&b.y<1.0+(cr.gy||0)){
                     if(cr.kind==='wep'){pl.wep=cr.wi;if(cr.wi>1)ammo[cr.wi]=WEAP[cr.wi].maxAmmo;reloading=false;pl.shotT=0;announce(WEAP[cr.wi].name,'',1000);}
                     else{for(let w=2;w<=WC;w++){if(unlockedWeapons[w])ammo[w]=Math.min(WEAP[w].maxAmmo,ammo[w]+Math.ceil(WEAP[w].maxAmmo*0.15));}announce('+AMMO','',800);}
                     emitP(cr.x,cr.z,0xc8a010,8,3);sfx.pickup();cr.alive=false;scene.remove(cr.mesh);b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};break;}}
         }else{
-            if(pl.inv<=0&&dst(b,pl)<pl.r+b.sz&&b.y>=0&&b.y<=2.0){
+            if(pl.inv<=0&&dst(b,pl)<pl.r+b.sz&&b.y>=pl.y&&b.y<=pl.y+2.0){
                 pl.hp-=b.dmg*0.8;pl.hurtT=0.12;shake=Math.max(shake,0.3);emitP(pl.x,pl.z,0xe03818,3,2);
                 b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};if(pl.hp<=0)die();
             }
@@ -3100,13 +3184,13 @@ function update(dt){
     const nukeFrozen=(state==='nukeAnim');
     for(const e of enemies){
         if(!e.alive)continue;
-        if(e.spawning){e.spawnT-=dt;const t=Math.max(0,1-(e.spawnT/(e.boss?0.8:0.4)));e.mesh.scale.set(t,t,t);e.mesh.position.set(e.x,0,e.z);if(e.spawnT<=0){e.spawning=false;e.mesh.scale.set(1,1,1);}continue;}
+        if(e.spawning){e.spawnT-=dt;const t=Math.max(0,1-(e.spawnT/(e.boss?0.8:0.4)));const vs=e.mesh.userData.vs||1;e.y=e.my=terrainH(e.x,e.z);e.mesh.scale.set(t*vs,t*vs,t*vs);e.mesh.position.set(e.x,e.my,e.z);e.mesh.rotation.y+=dt*14*(1-t);if(e.spawnT<=0){e.spawning=false;e.mesh.scale.set(vs,vs,vs);}continue;}
         const edx=pl.x-e.x,edz=pl.z-e.z,d=Math.hypot(edx,edz),_px=e.x,_pz=e.z;
         e.angle=Math.atan2(edz,edx);
         e.hitT=Math.max(0,e.hitT-dt);
         if(nukeFrozen){
             // Keep mesh oriented + hit flash only — no movement, no shoot
-            e.mesh.position.set(e.x,0,e.z);e.mesh.rotation.y=-e.angle-Math.PI/2;
+            e.mesh.position.set(e.x,e.my||0,e.z);e.mesh.rotation.y=-e.angle-Math.PI/2;
             continue;
         }
         e.x+=e.kbx*dt;e.z+=e.kbz*dt;e.kbx*=Math.max(0,1-6*dt);e.kbz*=Math.max(0,1-6*dt);
@@ -3114,7 +3198,7 @@ function update(dt){
         if(e.boss){
             e.skillT-=dt;e.shotT-=dt;
             const walk=(m)=>{if(d>e.r+pl.r+0.2)e.x+=(edx/d)*e.spd*m*dt,e.z+=(edz/d)*e.spd*m*dt;};
-            const melee=()=>{if(d<e.r+pl.r+0.3&&pl.inv<=0&&pl.y<(e.bodyTop||3.5)*0.85){pl.hp-=e.dmg*0.5*dt;pl.hurtT=0.05;if(pl.hp<=0)die();}};
+            const melee=()=>{if(d<e.r+pl.r+0.3&&pl.inv<=0&&pl.y-(e.y||0)<(e.bodyTop||3.5)*0.85){pl.hp-=e.dmg*0.5*dt;pl.hurtT=0.05;if(pl.hp<=0)die();}};
             const p=e.pat;
 
             if(p==='charge'){
@@ -3176,8 +3260,8 @@ function update(dt){
                 if(e.shotT<=0){
                     e.shotT=e.fRate;
                     const a=Math.atan2(pl.z-e.z,pl.x-e.x);
-                    const srcY=1.3,plD=Math.hypot(pl.x-e.x,pl.z-e.z);
-                    const pit=Math.atan2(1.3-srcY,plD);
+                    const srcY=1.3+(e.y||0),plD=Math.hypot(pl.x-e.x,pl.z-e.z);
+                    const pit=Math.atan2(1.3+pl.y-srcY,plD);
                     const b=mkBullet(e.x+Math.cos(a)*e.r,e.z+Math.sin(a)*e.r,a,10,e.dmg*0.45,0.2,0xff5010,true,0,srcY,pit);
                     b.life=3.5;b.homingT=2.2;b.expl=true;b.blast=3;
                     bullets.push(b);sfx.rocket();
@@ -3236,7 +3320,7 @@ function update(dt){
         }else{
             if(d>e.r+pl.r+0.2)e.x+=(edx/d)*e.spd*dt,e.z+=(edz/d)*e.spd*dt;
             // Only take melee damage if player's feet are below enemy's head (can jump over!)
-            else if(pl.inv<=0&&pl.y<(e.bodyTop||1.7)*0.85){pl.hp-=e.dmg*0.8*dt;pl.hurtT=0.05;if(pl.hp<=0)die();}
+            else if(pl.inv<=0&&pl.y-(e.y||0)<(e.bodyTop||1.7)*0.85){pl.hp-=e.dmg*0.8*dt;pl.hurtT=0.05;if(pl.hp<=0)die();}
         }
         clampA(e);colInnerWalls(e);
         // [v2] furniture blocks the straight-line chase: if a wall is between this enemy and the player,
@@ -3255,15 +3339,31 @@ function update(dt){
         // Push apart
         for(const o of enemies){if(o===e||!o.alive||o.spawning)continue;const dd=dst(e,o),mn=e.r+o.r;
             if(dd<mn&&dd>0){const f=(mn-dd)*0.5/dd;e.x+=(e.x-o.x)*f;e.z+=(e.z-o.z)*f;}}
-        // Enemy walk animation
-        if(e.legL&&e.legR){
-            e.walkPhase+=e.spd*3*dt;
-            e.legL.rotation.x=Math.sin(e.walkPhase)*0.5;
-            e.legR.rotation.x=-Math.sin(e.walkPhase)*0.5;
+        // [v2] ground height (monsters walk up steps), then animation
+        e.y=groundUnder(e,true);
+        e.my=(e.my===undefined?e.y:e.my+(e.y-e.my)*Math.min(1,dt*12));
+        {
+            const ud=e.mesh.userData,sp=Math.hypot(e.x-_px,e.z-_pz)/Math.max(dt,1e-4),mv=Math.min(1,sp/(e.spd*0.5+0.01));
+            e.walkPhase+=(e.legL?Math.min(sp,e.spd*1.6)*3.4:3)*dt;
+            const sw=Math.sin(e.walkPhase);
+            // attack: melee monsters lunge and claw in a loop while in reach; a hit or a shot fired kicks them back
+            const inReach=!e.ranged&&d<e.r+pl.r+0.45;
+            e.atkT=inReach?(e.atkT||0)+dt*9:0;
+            const atk=inReach?Math.max(0,Math.sin(e.atkT)):0;
+            if(e.hitT>0&&!e._wasHit)e.fl=e.boss?0.12:0.4;
+            if(e.shotT>(e._pst||0)+0.05)e.fl=Math.max(e.fl||0,e.boss?0.1:0.25);
+            e._pst=e.shotT;e.fl=(e.fl||0)*Math.exp(-dt*9);
+            if(e.legL&&e.legR){_swing(e.legL,sw*0.8*mv);_swing(e.legR,-sw*0.8*mv);}
+            if(ud.arms){_swing(ud.arms[0],-sw*0.55*mv-atk*1.5-0.15);_swing(ud.arms[1],sw*0.55*mv-atk*1.5*(0.4+0.6*Math.cos(e.atkT*0.5)**2)-0.15);}
+            const fly=!e.legL&&!e.boss,t2=gameTime*2.2+e.walkPhase;
+            if(ud.jaw)ud.jaw.position.y=1.0-0.03-0.05*Math.abs(Math.sin(gameTime*13+e.walkPhase))-atk*0.06;   // skull: chattering jaw
+            if(ud.mouth){const open=e.shotT<0.35?1-e.shotT/0.35:0;ud.mouth.scale.y=1+open*2.5;}                 // caco: opens wide before spitting
+            const bob=fly?Math.sin(t2)*0.12:Math.abs(sw)*0.07*mv;
+            e.mesh.position.set(e.x,e.my+bob,e.z);
+            e.mesh.rotation.y=-e.angle-Math.PI/2;
+            e.mesh.rotation.x=-(fly?0.1:0.14)*mv-atk*0.45+e.fl;        // lean into the run, lunge forward, flinch back
+            e.mesh.rotation.z=fly?Math.sin(t2*0.7)*0.1:sw*0.07*mv;      // shoulder sway / hover wobble
         }
-        // Update mesh
-        e.mesh.position.set(e.x,0,e.z);
-        e.mesh.rotation.y=-e.angle-Math.PI/2;
         // Hit flash: cache mesh children list, toggle emissive only on state change
         if(!e._meshParts){e._meshParts=[];e.mesh.traverse(c=>{if(c.isMesh){c.userData.origEmissive=c.material.emissive.getHex();e._meshParts.push(c);}});e._wasHit=false;}
         const isHit=e.hitT>0;
@@ -3277,7 +3377,8 @@ function update(dt){
     // Crates
     for(const cr of crates){if(!cr.alive)continue;cr.spawnT=Math.max(0,cr.spawnT-dt);cr.t+=dt*2;
         const t=Math.max(0,1-(cr.spawnT/0.3));cr.mesh.scale.set(t,t,t);
-        cr.mesh.position.set(cr.x,0.4+Math.sin(cr.t)*0.1,cr.z);cr.mesh.rotation.y+=dt;}
+        if(cr.gy===undefined)cr.gy=terrainH(cr.x,cr.z);
+        cr.mesh.position.set(cr.x,cr.gy+0.4+Math.sin(cr.t)*0.1,cr.z);cr.mesh.rotation.y+=dt;}
 
     // Pickups (shield / rage) - walk over to collect
     for(const pk of pickups){
@@ -3285,7 +3386,8 @@ function update(dt){
         pk.spawnT=Math.max(0,pk.spawnT-dt);pk.t+=dt*2;
         const t=pk.spawnT>0?1-(pk.spawnT/0.3):1;
         pk.mesh.scale.set(t,t,t);
-        pk.mesh.position.y=0.4+Math.sin(pk.t)*0.15;
+        if(pk.gy===undefined)pk.gy=terrainH(pk.x,pk.z);
+        pk.mesh.position.y=pk.gy+0.4+Math.sin(pk.t)*0.15;
         pk.mesh.rotation.y+=dt*1.4;
         if(pk.spawnT<=0&&Math.hypot(pl.x-pk.x,pl.z-pk.z)<pl.r+pk.r){
             if(pk.kind==='shield'){pl.shieldT=10;announce('SHIELD','+10s de proteção',1500);}
@@ -3478,7 +3580,7 @@ function loop(t){
     const pit=state==='play'?pl.pitch:0;
     const bobY=state==='play'?Math.sin(pl.walkPhase)*0.05:0;
     const bobX=state==='play'?Math.cos(pl.walkPhase*0.5)*0.03:0;
-    const eyeY=1.45+bobY+(pl.hurtT>0?-0.02:0)+(state==='play'?pl.y:0);
+    const eyeY=_dbgH+1.45+bobY+(pl.hurtT>0?-0.02:0)+(state==='play'?(pl.sy||0):0);
     const rX=-Math.sin(ang),rZ=Math.cos(ang);
     let cx=px+rX*bobX, cy=eyeY, cz=pz+rZ*bobX;
     if(shake>0){cx+=(Math.random()-0.5)*shake*0.6;cy+=(Math.random()-0.5)*shake*0.4;cz+=(Math.random()-0.5)*shake*0.6;}
