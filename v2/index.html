@@ -1520,12 +1520,12 @@ function setThemeMusic(i){_musIdx=i;if(musInt===-1&&_musEl&&_musEl.src!==_musFil
 
 // ===== GAME DATA =====
 const WEAP={
-    1:{name:'PISTOL',rate:0.18,dmg:20,spd:30,spread:0.03,count:1,sz:0.12,color:0xe8c020,sfx:'shoot',maxAmmo:Infinity,ric:3},
-    2:{name:'SHOTGUN',rate:0.45,dmg:16,spd:26,spread:0.15,count:8,sz:0.1,color:0xd06020,sfx:'shotgun',maxAmmo:28,rTime:0.9,ric:1},
-    3:{name:'CHAINGUN',rate:0.06,dmg:16,spd:34,spread:0.07,count:1,sz:0.1,color:0xe8d040,sfx:'chain',maxAmmo:150,rTime:1.1,ric:2},
-    4:{name:'ROCKET',rate:0.5,dmg:150,spd:30,spread:0.008,count:1,sz:0.22,color:0xe03818,sfx:'rocket',maxAmmo:15,rTime:1.3,ric:0,expl:true,blast:7},
+    1:{name:'PISTOL',rate:0.18,dmg:20,spd:140,tracer:true,spread:0.03,count:1,sz:0.12,color:0xe8c020,sfx:'shoot',maxAmmo:Infinity,ric:3},
+    2:{name:'SHOTGUN',rate:0.45,dmg:16,spd:120,tracer:true,spread:0.15,count:8,sz:0.1,color:0xd06020,sfx:'shotgun',maxAmmo:28,rTime:0.9,ric:1},
+    3:{name:'CHAINGUN',rate:0.06,dmg:16,spd:150,tracer:true,spread:0.07,count:1,sz:0.1,color:0xe8d040,sfx:'chain',maxAmmo:150,rTime:1.1,ric:2},
+    4:{name:'ROCKET',rate:0.5,dmg:150,spd:42,spread:0.008,count:1,sz:0.22,color:0xe03818,sfx:'rocket',maxAmmo:15,rTime:1.3,ric:0,expl:true,blast:7},
     5:{name:'PURPLE LASER',rate:0.04,dmg:34,spd:60,spread:0.005,count:1,sz:0.1,color:0xb040ff,sfx:'laser',maxAmmo:300,rTime:1.0,ric:0,laser:true},
-    6:{name:'DOUBLE SHOTGUN',rate:0.55,dmg:32,spd:26,spread:0.18,count:12,sz:0.11,color:0xff8030,sfx:'dshot',maxAmmo:24,rTime:1.1,ric:1},
+    6:{name:'DOUBLE SHOTGUN',rate:0.55,dmg:32,spd:120,tracer:true,spread:0.18,count:12,sz:0.11,color:0xff8030,sfx:'dshot',maxAmmo:24,rTime:1.1,ric:1},
     7:{name:'FLAMETHROWER',rate:0.04,dmg:22,spd:26,spread:0.12,count:1,sz:0.22,color:0xff6020,sfx:'molotov',maxAmmo:400,rTime:1.4,ric:0,fireGround:true,life:0.9,gravity:true},
     8:{name:'RED LASER',rate:0.03,dmg:68,spd:60,spread:0.006,count:1,sz:0.08,color:0xff2020,sfx:'rlaser',maxAmmo:250,rTime:0.9,ric:0,laser:true,flat:true},
     9:{name:'NUKE',rate:5,dmg:99999,spd:1,spread:0,count:1,sz:1,color:0xffffff,sfx:'megabomb',maxAmmo:1,rTime:99,ric:0,nuke:true},
@@ -1644,7 +1644,15 @@ function getPooledBulletMesh(sz,color){
 }
 function returnBulletToPool(m){
     m.visible=false;
+    if(m.userData.tracer){if(_tracerPool.length<80)_tracerPool.push(m);return;}
     if(_bulletPool.length<60)_bulletPool.push(m);
+}
+// [v2] tracer: unit box spanning z -1..0, so after lookAt along the velocity it trails behind the round
+const _tracerGeo=new THREE.BoxGeometry(1,1,1).translate(0,0,-0.5),_tracerPool=[];
+const _tracerMat=new THREE.MeshBasicMaterial({color:0xffe9a8});
+function getTracerMesh(){
+    const m=_tracerPool.pop()||Object.assign(new THREE.Mesh(_tracerGeo,_tracerMat),{});
+    m.userData.tracer=true;m.visible=true;m.scale.set(0.028,0.028,0.01);return m;
 }
 
 // Player mesh - Minecraft-style Doomguy
@@ -2669,7 +2677,11 @@ function playerShoot(){
         b.fireGround=w.fireGround||false;
         b.gravity=w.gravity||false; // flamethrower flames arc down with gravity
         if(w.life)b.life=w.life;
-        b.light = acquireBulletLight(w.color);
+        if(w.tracer){ // fast round drawn as a streak, no light
+            scene.remove(b.mesh);returnBulletToPool(b.mesh);
+            b.mesh=getTracerMesh();b.mesh.position.set(tipX,tipY,tipZ);scene.add(b.mesh);
+            b.tracer=true;b.x0=tipX;b.y0=tipY;b.z0=tipZ;b.life=0.9;
+        }else b.light = acquireBulletLight(w.color);
         bullets.push(b);
         if(w.fireGround)emitP(tipX,tipZ,w.color,2,2);
     }
@@ -2991,9 +3003,13 @@ function update(dt){
         }
     }
 
-    // Bullets
+    // Bullets — fast rounds are moved in steps of at most 0.3 units so they cannot tunnel through anything
+    const _dtAll=dt;
     for(const b of bullets){
-        if(!b.alive)continue;
+      const _sp=Math.hypot(b.vx,b.vy||0,b.vz),_n=Math.min(40,Math.max(1,Math.ceil(_sp*_dtAll/0.3)));
+      for(let _st=0;_st<_n;_st++){
+        const dt=_dtAll/_n;
+        if(!b.alive)break;
         // Homing (for boss rockets): slowly curve toward player while homingT active
         if(b.homingT>0){
             b.homingT-=dt;
@@ -3029,7 +3045,7 @@ function update(dt){
             if(b.expl||b.fire){sfx.explode();explodeFX(b.x,b.z,b.blast);shake=Math.max(shake,0.3);
                 for(const en of enemies){if(!en.alive||en.spawning)continue;const dd=dst(b,en);if(dd<b.blast){en.hp-=b.dmg*(1-dd/b.blast);en.hitT=0.08;if(en.hp<=0)killEn(en);}}}
             b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};continue;}
-            sfx.ricochet();emitP(b.x,b.z,0xe8d040,2,2);
+            sfx.ricochet();emitP(b.x,b.z,0xe8d040,4,3);b.x0=b.x;b.y0=b.y;b.z0=b.z;
         }
         // Inner wall ricochet
         if(bulletBounceInnerWall(b)){
@@ -3039,10 +3055,11 @@ function update(dt){
                 b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};continue;
             }
             b.bounces++;if(b.bounces>b.ric){b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};continue;}
-            sfx.ricochet();emitP(b.x,b.z,0xe8d040,2,2);
+            sfx.ricochet();emitP(b.x,b.z,0xe8d040,4,3);b.x0=b.x;b.y0=b.y;b.z0=b.z;
         }
         if(!b.alive)continue;
         b.mesh.position.set(b.x,b.y,b.z);
+        if(b.tracer){const tr=Math.hypot(b.x-b.x0,b.y-b.y0,b.z-b.z0);b.mesh.scale.z=Math.max(0.01,Math.min(2.4,tr));b.mesh.lookAt(b.x+b.vx,b.y+(b.vy||0),b.z+b.vz);}
         if(b.light)b.light.position.set(b.x,b.y+0.1,b.z);
 
         if(!b.enemy){
@@ -3060,7 +3077,7 @@ function update(dt){
                     const ka=Math.atan2(e.z-b.z,e.x-b.x);
                     e.kbx+=Math.cos(ka)*(headshot?6:4);e.kbz+=Math.sin(ka)*(headshot?6:4);
                     if(headshot){emitP(b.x,b.z,0xffd020,6,2.5);sfx.kill();}
-                    else{emitP(b.x,b.z,0xffeecc,3,2);sfx.hit();}
+                    else{emitP(b.x,b.z,0xa01010,6,3);sfx.hit();}
                     hitFlashFX(b.x,b.z,headshot?0xffff80:0xffcc44);
                 if(e.hp<=0)killEn(e);
                 if(b.expl||b.fire){sfx.explode();explodeFX(b.x,b.z,b.blast);shake=Math.max(shake,0.2);for(const e2 of enemies){if(!e2.alive||e2.spawning||e2===e)continue;const dd=dst(b,e2);if(dd<b.blast){e2.hp-=b.dmg*0.6*(1-dd/b.blast);e2.hitT=0.08;if(e2.hp<=0)killEn(e2);}}}
@@ -3076,6 +3093,7 @@ function update(dt){
                 b.alive=false;scene.remove(b.mesh);returnBulletToPool(b.mesh);if(b.light){releaseBulletLight(b.light);b.light=null;};if(pl.hp<=0)die();
             }
         }
+      }
     }
 
     // Enemies — frozen in place during nuke animation (no AI, no shooting)
