@@ -66,6 +66,12 @@ What v2 adds, visuals only:
   (one instanced mesh, up to 180 gibs). Bosses throw a lot more.
 - **First-person gun**: stronger walk bob, sway that lags behind turning, a dip on jumping and landing, and the
   gun comes up from below when you switch weapons.
+- **Fade between waves**: changing place rebuilds textures and geometry and used to pop in mid-frame with a
+  hitch. The screen now fades to black, the place is swapped while it is black, the player is put in the clear
+  centre, loose crates and pickups are moved out of the new walls, and the view fades back in.
+- **Gun and death sound sets swapped** at the player's request: the clips generated as "gore" turned out to
+  be the punchier gunfire, so pistol, chaingun and shotguns now use cuts of those, and monster deaths use the
+  clips that were generated as guns (by size: small, skull, big, huge).
 - **World-space wall UVs**, so bricks keep the same size on every wall instead of stretching.
 - **Gun detail pass**: a 16px worn-metal texture over the vertex colours plus extra voxels (vents, rivets,
   hazard stripes, indicator lights). Still 2 draw calls per gun.
