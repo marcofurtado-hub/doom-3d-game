@@ -47,6 +47,11 @@ What v2 adds, visuals only:
   pieces made of parts collide as parts (fountain rim + column, bandstand floor + posts, car body + cabin,
   desk + monitor, bench seat + backrest). Mirrored copies of a piece are flipped, so every desk's monitor faces
   away from its partition.
+- **Fast tracer rounds instead of slow balls**: pistol, shotgun, double shotgun and chaingun fire rounds at
+  120–150 units/s (were 26–34), drawn as thin bright streaks that trail behind the round and restart from the
+  bounce point on a ricochet. Bullets move in steps of at most 0.3 units, so fast rounds cannot pass through
+  walls or monsters between frames. Body hits spray blood instead of a white puff. Rockets are a bit faster
+  (42); the flamethrower, lasers and monster projectiles are unchanged.
 - **World-space wall UVs**, so bricks keep the same size on every wall instead of stretching.
 - **Gun detail pass**: a 16px worn-metal texture over the vertex colours plus extra voxels (vents, rivets,
   hazard stripes, indicator lights). Still 2 draw calls per gun.
