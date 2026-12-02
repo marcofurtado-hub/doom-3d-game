@@ -1,0 +1,1990 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">Shared</string>
+      </Properties>
+      <Item class="ModuleScript" referent="3">
+        <Properties>
+          <string name="Name">Config</string>
+          <string name="Source"><![CDATA[--!strict
+-- Every tunable number of the game lives here.
+local Config = {}
+
+Config.GAME_NAME = "FIM DO MUNDO ARENA"
+
+-- Fichas (tokens) ------------------------------------------------------------
+Config.START_TOKENS = 3            -- a new player starts with this many
+Config.FREE_TOKEN_CAP = 3          -- the free recharge only refills up to this
+Config.TOKEN_REGEN_SECONDS = 20 * 60
+Config.PVP_ENTRY_COST = 1          -- each PvP round costs one token to enter
+-- Create a Developer Product in the Creator Hub (Monetization > Developer Products)
+-- and paste its ID here. While it is 0 the buy button explains that purchases are off.
+Config.TOKEN_PRODUCT_ID = 0
+Config.TOKEN_PRODUCT_AMOUNT = 3
+
+-- Rounds ---------------------------------------------------------------------
+Config.INTERMISSION = 15
+Config.PVE_WAVES = 3
+Config.PVE_TIME_LIMIT = 300
+Config.PVP_DURATION = 150
+Config.PVP_KILL_TARGET = 15
+Config.MIN_PLAYERS_PVP = 2
+Config.RESPAWN_TIME = 3
+
+-- Weapons (hitscan, checked on the server) -----------------------------------
+export type Weapon = { id: number, name: string, damage: number, rate: number, pellets: number,
+	spread: number, range: number, auto: boolean, kick: number, sound: string }
+Config.WEAPONS = {
+	{ id = 1, name = "PISTOLA", damage = 24, rate = 0.22, pellets = 1, spread = 0.008, range = 450, auto = false, kick = 0.6, sound = "pistol" },
+	{ id = 2, name = "ESCOPETA", damage = 11, rate = 0.85, pellets = 9, spread = 0.075, range = 180, auto = false, kick = 2.2, sound = "shotgun" },
+	{ id = 3, name = "METRALHADORA", damage = 10, rate = 0.085, pellets = 1, spread = 0.028, range = 380, auto = true, kick = 0.35, sound = "chain" },
+} :: { Weapon }
+Config.HEADSHOT_MULT = 1.6
+
+-- Monsters (PvE) -------------------------------------------------------------
+Config.MONSTERS = {
+	capetinha = { name = "Capetinha", hp = 70, speed = 17, damage = 10, reach = 5, scale = 1.0, kind = "melee", score = 10 },
+	brutamonte = { name = "Brutamonte", hp = 170, speed = 21, damage = 20, reach = 6, scale = 1.15, kind = "melee", score = 25 },
+	olhudo = { name = "Olhudo", hp = 120, speed = 11, damage = 14, reach = 0, scale = 1.0, kind = "ranged", fireEvery = 2.4, score = 30 },
+	chefao = { name = "CHEFÃO", hp = 1800, speed = 13, damage = 30, reach = 11, scale = 2.6, kind = "boss", fireEvery = 4, score = 200 },
+}
+
+-- Sounds: upload the files in roblox/assets (Creator Hub > Audio) and paste the IDs
+-- as "rbxassetid://123456". Empty strings simply play nothing.
+Config.SOUNDS = {
+	pistol = "", shotgun = "", chain = "",
+	hit = "", headshot = "",
+	monsterDeath = "", explode = "", thunder = "",
+}
+Config.MUSIC = ""
+
+return Config
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="4">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Folder" referent="5">
+      <Properties>
+        <string name="Name">Server</string>
+      </Properties>
+      <Item class="ModuleScript" referent="6">
+        <Properties>
+          <string name="Name">Arena</string>
+          <string name="Source"><![CDATA[-- Builds the arena at server start: a small-town square at the end of the world.
+-- 210 x 150 studs, stepped hills, a bandstand, a fountain, lamps, trees, cars, hedges, a spectator stand,
+-- a red apocalyptic sky with lightning.
+local Lighting = game:GetService("Lighting")
+local Workspace = game:GetService("Workspace")
+
+local Arena = {}
+
+local W, D, WALL_H = 210, 150, 30
+Arena.W, Arena.D = W, D
+Arena.STAND = Vector3.new(124, 36, 0) -- spectator stand (outside the east wall, above it)
+
+local folder: Folder
+
+local function part(props: { [string]: any }): Part
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Material = Enum.Material.SmoothPlastic
+	for k, v in props do
+		(p :: any)[k] = v
+	end
+	p.Parent = props.Parent or folder
+	return p
+end
+
+local function box(size: Vector3, pos: Vector3, color: Color3, material: Enum.Material?, extra: { [string]: any }?): Part
+	local props: { [string]: any } = { Size = size, Position = pos, Color = color, Material = material or Enum.Material.SmoothPlastic }
+	if extra then
+		for k, v in extra do
+			props[k] = v
+		end
+	end
+	return part(props)
+end
+
+-- nested slabs, each 0.8 high: walkable from every side by players and monsters
+local function mound(cx: number, cz: number, w: number, d: number, steps: number)
+	for i = 1, steps do
+		local h = i * 0.8
+		local grow = (steps - i) * 5
+		box(Vector3.new(w + grow, h, d + grow), Vector3.new(cx, h / 2, cz), Color3.fromRGB(78, 74, 78), Enum.Material.Cobblestone)
+	end
+	return steps * 0.8
+end
+
+local function lamp(x: number, z: number, y: number?)
+	local by = y or 0
+	box(Vector3.new(0.6, 12, 0.6), Vector3.new(x, by + 6, z), Color3.fromRGB(25, 25, 28), Enum.Material.Metal)
+	box(Vector3.new(2, 0.4, 2), Vector3.new(x, by + 12.2, z), Color3.fromRGB(25, 25, 28), Enum.Material.Metal)
+	local bulb = box(Vector3.new(1.4, 1.2, 1.4), Vector3.new(x, by + 11.4, z), Color3.fromRGB(255, 176, 90), Enum.Material.Neon)
+	local l = Instance.new("PointLight")
+	l.Color = Color3.fromRGB(255, 150, 80)
+	l.Range = 28
+	l.Brightness = 1.6
+	l.Shadows = false
+	l.Parent = bulb
+end
+
+local function tree(x: number, z: number, dead: boolean, y: number?)
+	local by = y or 0
+	local h = 14 + math.random() * 6
+	box(Vector3.new(2.4, h, 2.4), Vector3.new(x, by + h / 2, z), Color3.fromRGB(52, 38, 32), Enum.Material.Wood)
+	if dead then
+		box(Vector3.new(6, 0.8, 0.8), Vector3.new(x + 2, by + h - 3, z), Color3.fromRGB(52, 38, 32), Enum.Material.Wood)
+		box(Vector3.new(0.8, 0.8, 5), Vector3.new(x, by + h - 6, z - 2), Color3.fromRGB(52, 38, 32), Enum.Material.Wood)
+	else
+		local leaf = Color3.fromRGB(28, 64, 44)
+		box(Vector3.new(11, 5, 11), Vector3.new(x, by + h + 1, z), leaf, Enum.Material.Grass)
+		box(Vector3.new(7, 4, 7), Vector3.new(x + 1, by + h + 5, z - 1), Color3.fromRGB(40, 84, 52), Enum.Material.Grass)
+		box(Vector3.new(4, 3, 4), Vector3.new(x, by + h + 8, z), leaf, Enum.Material.Grass)
+	end
+end
+
+local function car(x: number, z: number, rotY: number, color: Color3)
+	local m = Instance.new("Model")
+	m.Name = "Car"
+	m.Parent = folder
+	local cf = CFrame.new(x, 0, z) * CFrame.Angles(0, math.rad(rotY), 0)
+	local function p(size: Vector3, off: Vector3, c: Color3, mat: Enum.Material?)
+		local q = box(size, Vector3.zero, c, mat)
+		q.CFrame = cf * CFrame.new(off)
+		q.Parent = m
+		return q
+	end
+	p(Vector3.new(14, 3.2, 6.4), Vector3.new(0, 2.6, 0), color, Enum.Material.Metal)
+	p(Vector3.new(7, 2.6, 5.8), Vector3.new(-1, 5.4, 0), color, Enum.Material.Metal)
+	p(Vector3.new(7.2, 2, 6), Vector3.new(-1, 5.4, 0), Color3.fromRGB(16, 22, 30), Enum.Material.Glass)
+	for _, sx in { -4.5, 4.5 } do
+		for _, sz in { -3.2, 3.2 } do
+			p(Vector3.new(2.6, 2.6, 1), Vector3.new(sx, 1.3, sz), Color3.fromRGB(14, 14, 16))
+		end
+	end
+	p(Vector3.new(0.3, 0.8, 1.4), Vector3.new(7.1, 3, 2), Color3.fromRGB(255, 240, 200), Enum.Material.Neon)
+	p(Vector3.new(0.3, 0.8, 1.4), Vector3.new(7.1, 3, -2), Color3.fromRGB(255, 240, 200), Enum.Material.Neon)
+	p(Vector3.new(0.3, 0.6, 1.2), Vector3.new(-7.1, 3, 2), Color3.fromRGB(255, 30, 20), Enum.Material.Neon)
+	p(Vector3.new(0.3, 0.6, 1.2), Vector3.new(-7.1, 3, -2), Color3.fromRGB(255, 30, 20), Enum.Material.Neon)
+end
+
+local function bench(x: number, z: number, rotY: number)
+	local cf = CFrame.new(x, 0, z) * CFrame.Angles(0, math.rad(rotY), 0)
+	local wood, iron = Color3.fromRGB(106, 68, 38), Color3.fromRGB(28, 28, 32)
+	box(Vector3.new(7, 0.5, 2.2), Vector3.zero, wood, Enum.Material.Wood).CFrame = cf * CFrame.new(0, 1.8, 0)
+	box(Vector3.new(7, 2, 0.4), Vector3.zero, wood, Enum.Material.Wood).CFrame = cf * CFrame.new(0, 3, -1)
+	box(Vector3.new(0.4, 1.8, 2), Vector3.zero, iron, Enum.Material.Metal).CFrame = cf * CFrame.new(-3, 0.9, 0)
+	box(Vector3.new(0.4, 1.8, 2), Vector3.zero, iron, Enum.Material.Metal).CFrame = cf * CFrame.new(3, 0.9, 0)
+end
+
+local function housesAlong(axis: string, fixed: number, from: number, to: number, facing: number)
+	-- a row of brick house fronts painted on the boundary wall, with a few lit windows
+	for a = from, to, 22 do
+		local pos = axis == "x" and Vector3.new(a, 0, fixed) or Vector3.new(fixed, 0, a)
+		for row = 0, 1 do
+			for col = -1, 1, 2 do
+				local lit = math.random() < 0.35
+				local off = axis == "x" and Vector3.new(col * 5, 9 + row * 9, facing * 0.8) or Vector3.new(facing * 0.8, 9 + row * 9, col * 5)
+				local size = axis == "x" and Vector3.new(4, 5, 0.4) or Vector3.new(0.4, 5, 4)
+				local win = box(size, pos + off, lit and Color3.fromRGB(255, 170, 70) or Color3.fromRGB(14, 14, 22), lit and Enum.Material.Neon or Enum.Material.Glass)
+				win.CanCollide = false
+			end
+		end
+	end
+end
+
+local function sky()
+	for _, c in Lighting:GetChildren() do
+		c:Destroy()
+	end
+	Lighting.ClockTime = 18.7
+	Lighting.Brightness = 1.6
+	Lighting.Ambient = Color3.fromRGB(70, 28, 32)
+	Lighting.OutdoorAmbient = Color3.fromRGB(110, 46, 46)
+	Lighting.FogColor = Color3.fromRGB(60, 12, 18)
+	Lighting.GlobalShadows = true
+	local atm = Instance.new("Atmosphere")
+	atm.Density = 0.42
+	atm.Offset = 0.1
+	atm.Color = Color3.fromRGB(190, 60, 52)
+	atm.Decay = Color3.fromRGB(70, 10, 24)
+	atm.Glare = 0.6
+	atm.Haze = 2.4
+	atm.Parent = Lighting
+	local cc = Instance.new("ColorCorrectionEffect")
+	cc.TintColor = Color3.fromRGB(255, 214, 214)
+	cc.Contrast = 0.18
+	cc.Saturation = -0.08
+	cc.Parent = Lighting
+	local bloom = Instance.new("BloomEffect")
+	bloom.Intensity = 0.6
+	bloom.Size = 30
+	bloom.Threshold = 1.4
+	bloom.Parent = Lighting
+	local sk = Instance.new("Sky")
+	sk.CelestialBodiesShown = false
+	sk.StarCount = 1500
+	sk.Parent = Lighting
+end
+
+function Arena.build()
+	local old = Workspace:FindFirstChild("Arena")
+	if old then
+		old:Destroy()
+	end
+	folder = Instance.new("Folder")
+	folder.Name = "Arena"
+	folder.Parent = Workspace
+	sky()
+
+	-- ground and boundary
+	box(Vector3.new(W + 40, 2, D + 40), Vector3.new(0, -1, 0), Color3.fromRGB(70, 68, 74), Enum.Material.Cobblestone)
+	local brick = Color3.fromRGB(120, 58, 44)
+	box(Vector3.new(W + 4, WALL_H, 2), Vector3.new(0, WALL_H / 2, -D / 2 - 1), brick, Enum.Material.Brick)
+	box(Vector3.new(W + 4, WALL_H, 2), Vector3.new(0, WALL_H / 2, D / 2 + 1), brick, Enum.Material.Brick)
+	box(Vector3.new(2, WALL_H, D), Vector3.new(-W / 2 - 1, WALL_H / 2, 0), brick, Enum.Material.Brick)
+	box(Vector3.new(2, WALL_H, D), Vector3.new(W / 2 + 1, WALL_H / 2, 0), brick, Enum.Material.Brick)
+	-- invisible barrier above the walls so nobody climbs out or drops in from the stand
+	for _, s in { { Vector3.new(W + 4, 80, 2), Vector3.new(0, WALL_H + 40, -D / 2 - 1) }, { Vector3.new(W + 4, 80, 2), Vector3.new(0, WALL_H + 40, D / 2 + 1) },
+		{ Vector3.new(2, 80, D), Vector3.new(-W / 2 - 1, WALL_H + 40, 0) }, { Vector3.new(2, 80, D), Vector3.new(W / 2 + 1, WALL_H + 40, 0) } } do
+		box(s[1], s[2], Color3.new(), nil, { Transparency = 1 })
+	end
+	housesAlong("x", -D / 2, -W / 2 + 12, W / 2 - 12, 1)
+	housesAlong("x", D / 2, -W / 2 + 12, W / 2 - 12, -1)
+	housesAlong("z", -W / 2, -D / 2 + 14, D / 2 - 14, 1)
+
+	-- hills and terraces
+	local bandY = mound(0, -48, 26, 22, 4)
+	local cornerY = mound(84, 54, 22, 18, 3)
+	mound(-84, 54, 22, 18, 3)
+	mound(-84, -54, 18, 16, 2)
+	mound(84, -54, 18, 16, 2)
+
+	-- bandstand on the north hill
+	local floorY = bandY + 2
+	box(Vector3.new(20, 2, 16), Vector3.new(0, bandY + 1, -48), Color3.fromRGB(116, 100, 86), Enum.Material.WoodPlanks)
+	for _, sx in { -9, 9 } do
+		for _, sz in { -7, 7 } do
+			box(Vector3.new(1, 13, 1), Vector3.new(sx, floorY + 6.5, -48 + sz), Color3.fromRGB(220, 210, 196), Enum.Material.Marble)
+		end
+	end
+	box(Vector3.new(24, 1.2, 20), Vector3.new(0, floorY + 13.6, -48), Color3.fromRGB(110, 26, 30), Enum.Material.Wood)
+	box(Vector3.new(14, 3, 12), Vector3.new(0, floorY + 15.6, -48), Color3.fromRGB(110, 26, 30), Enum.Material.Wood)
+	box(Vector3.new(20, 0.5, 0.4), Vector3.new(0, floorY + 3, -55.8), Color3.fromRGB(220, 210, 196), Enum.Material.Marble)
+
+	-- fountain to the south (rim is low cover, the centre column blocks)
+	local stone = Color3.fromRGB(150, 150, 156)
+	box(Vector3.new(18, 2.6, 1.6), Vector3.new(0, 1.3, 40 - 8.2), stone, Enum.Material.Concrete)
+	box(Vector3.new(18, 2.6, 1.6), Vector3.new(0, 1.3, 40 + 8.2), stone, Enum.Material.Concrete)
+	box(Vector3.new(1.6, 2.6, 15), Vector3.new(-8.2, 1.3, 40), stone, Enum.Material.Concrete)
+	box(Vector3.new(1.6, 2.6, 15), Vector3.new(8.2, 1.3, 40), stone, Enum.Material.Concrete)
+	box(Vector3.new(15, 0.4, 15), Vector3.new(0, 1.8, 40), Color3.fromRGB(90, 14, 20), Enum.Material.Glass, { CanCollide = false, Transparency = 0.15 })
+	box(Vector3.new(2.4, 9, 2.4), Vector3.new(0, 4.5, 40), stone, Enum.Material.Concrete)
+	box(Vector3.new(7, 0.8, 7), Vector3.new(0, 8.6, 40), stone, Enum.Material.Concrete)
+
+	-- hedges: low cover you can jump over
+	for _, h in { { 30, 18, 24, 2.4 }, { -30, 18, 24, 2.4 }, { 30, -18, 24, 2.4 }, { -30, -18, 24, 2.4 }, { 60, 0, 2.4, 22 }, { -60, 0, 2.4, 22 } } do
+		box(Vector3.new(h[3], 4, h[4]), Vector3.new(h[1], 2, h[2]), Color3.fromRGB(32, 74, 38), Enum.Material.Grass)
+	end
+	-- cover blocks
+	for _, c in { { 18, 0 }, { -18, 0 }, { 45, 30 }, { -45, -30 }, { 45, -30 }, { -45, 30 } } do
+		box(Vector3.new(5, 5, 5), Vector3.new(c[1], 2.5, c[2]), Color3.fromRGB(96, 72, 44), Enum.Material.WoodPlanks)
+	end
+
+	for _, l in { { 22, 22 }, { -22, 22 }, { 22, -22 }, { -22, -22 }, { 70, 30 }, { -70, 30 }, { 70, -30 }, { -70, -30 }, { 0, 66 } } do
+		lamp(l[1], l[2])
+	end
+	lamp(84, 54, cornerY)
+	tree(-84, 54, false, 2.4)
+	tree(92, -60, true, 1.6)
+	for _, t in { { 40, 60, false }, { -40, 60, false }, { 95, 10, true }, { -95, -10, false }, { -60, -62, true }, { 60, -62, false } } do
+		tree(t[1], t[2], t[3] :: boolean)
+	end
+	car(-70, -10, 90, Color3.fromRGB(120, 26, 26))
+	car(74, 16, 0, Color3.fromRGB(30, 60, 110))
+	car(-20, 62, 15, Color3.fromRGB(110, 110, 50))
+	bench(14, 28, 180)
+	bench(-14, 28, 180)
+	bench(14, -28, 0)
+	bench(-14, -28, 0)
+
+	-- spectator stand, above and outside the east wall
+	local sx = W / 2 + 18
+	box(Vector3.new(26, 2, 60), Vector3.new(sx, Arena.STAND.Y - 2, 0), Color3.fromRGB(40, 40, 46), Enum.Material.DiamondPlate)
+	box(Vector3.new(26, 12, 2), Vector3.new(sx, Arena.STAND.Y + 5, -31), Color3.fromRGB(40, 40, 46), Enum.Material.DiamondPlate)
+	box(Vector3.new(26, 12, 2), Vector3.new(sx, Arena.STAND.Y + 5, 31), Color3.fromRGB(40, 40, 46), Enum.Material.DiamondPlate)
+	box(Vector3.new(2, 12, 60), Vector3.new(sx + 13, Arena.STAND.Y + 5, 0), Color3.fromRGB(40, 40, 46), Enum.Material.DiamondPlate)
+	box(Vector3.new(1, 3, 60), Vector3.new(sx - 13, Arena.STAND.Y + 0.5, 0), Color3.fromRGB(200, 40, 40), Enum.Material.Neon)
+	box(Vector3.new(1, 40, 60), Vector3.new(sx - 13.5, Arena.STAND.Y + 20, 0), Color3.new(), nil, { Transparency = 1 })
+
+	-- drifting embers over the square
+	local emitterPart = box(Vector3.new(W, 1, D), Vector3.new(0, 45, 0), Color3.new(), nil, { Transparency = 1, CanCollide = false, CanQuery = false })
+	local pe = Instance.new("ParticleEmitter")
+	pe.Rate = 40
+	pe.Lifetime = NumberRange.new(8, 12)
+	pe.Speed = NumberRange.new(2, 4)
+	pe.EmissionDirection = Enum.NormalId.Bottom
+	pe.SpreadAngle = Vector2.new(30, 30)
+	pe.Size = NumberSequence.new(0.25)
+	pe.LightEmission = 1
+	pe.Color = ColorSequence.new(Color3.fromRGB(255, 120, 60), Color3.fromRGB(255, 200, 160))
+	pe.Parent = emitterPart
+
+	for _, d in folder:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.CastShadow = d.Size.Magnitude > 6 and d.Material ~= Enum.Material.Neon
+		end
+	end
+end
+
+-- random point on open ground (avoids the fountain and the bandstand area)
+function Arena.randomSpawn(): CFrame
+	-- retry until the spot is on the ground or a hill, not on a roof, a tree top or a car
+	for _ = 1, 20 do
+		local x = (math.random() - 0.5) * (W - 30)
+		local z = (math.random() - 0.5) * (D - 30)
+		local ray = Workspace:Raycast(Vector3.new(x, 60, z), Vector3.new(0, -100, 0))
+		if ray and ray.Position.Y < 4 and ray.Instance.Material ~= Enum.Material.Grass then
+			return CFrame.new(x, ray.Position.Y + 4, z) * CFrame.Angles(0, math.random() * math.pi * 2, 0)
+		end
+	end
+	return CFrame.new(0, 4, 0)
+end
+
+-- a point near the boundary, far from every player (monster spawns)
+function Arena.edgeSpawn(avoid: { Vector3 }): Vector3
+	local best, bestD = Vector3.new(0, 3, D / 2 - 8), -1
+	for _ = 1, 12 do
+		local side = math.random(4)
+		local x, z
+		if side <= 2 then
+			x, z = (math.random() - 0.5) * (W - 16), (side == 1 and -1 or 1) * (D / 2 - 8)
+		else
+			x, z = (side == 3 and -1 or 1) * (W / 2 - 8), (math.random() - 0.5) * (D - 16)
+		end
+		local p = Vector3.new(x, 4, z)
+		local m = math.huge
+		for _, a in avoid do
+			m = math.min(m, (a - p).Magnitude)
+		end
+		if m > bestD then
+			best, bestD = p, m
+		end
+	end
+	return best
+end
+
+-- lightning: the whole sky flashes twice every few seconds
+function Arena.lightningLoop(onStrike: () -> ())
+	task.spawn(function()
+		local atm = Lighting:FindFirstChildOfClass("Atmosphere")
+		while true do
+			task.wait(4 + math.random() * 8)
+			onStrike()
+			for _ = 1, 2 do
+				Lighting.Brightness = 4
+				Lighting.OutdoorAmbient = Color3.fromRGB(255, 170, 170)
+				if atm then
+					atm.Color = Color3.fromRGB(255, 140, 130)
+				end
+				task.wait(0.06)
+				Lighting.Brightness = 1.6
+				Lighting.OutdoorAmbient = Color3.fromRGB(110, 46, 46)
+				if atm then
+					atm.Color = Color3.fromRGB(190, 60, 52)
+				end
+				task.wait(0.09)
+			end
+		end
+	end)
+end
+
+return Arena
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="7">
+        <Properties>
+          <string name="Name">Combat</string>
+          <string name="Source"><![CDATA[-- Server-authoritative hitscan. The client sends where it aimed; the server checks the weapon's fire
+-- rate, that the shot starts at the shooter's head, re-casts every ray itself and decides the damage.
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local Combat = {}
+-- set by Main: who may hurt whom right now
+Combat.canDamagePlayers = function(_a: Player, _b: Player): boolean
+	return false
+end
+Combat.canShoot = function(_p: Player): boolean
+	return true
+end
+
+local lastShot: { [Player]: number } = {}
+Players.PlayerRemoving:Connect(function(p)
+	lastShot[p] = nil
+end)
+
+function Combat.start(remotes: Folder)
+	local Fire = remotes:WaitForChild("Fire") :: RemoteEvent
+	local Tracer = remotes:WaitForChild("Tracer") :: RemoteEvent
+	local Hitmark = remotes:WaitForChild("Hitmark") :: RemoteEvent
+
+	Fire.OnServerEvent:Connect(function(plr: Player, wid: any, origin: any, dirs: any)
+		if type(wid) ~= "number" or typeof(origin) ~= "Vector3" or type(dirs) ~= "table" then
+			return
+		end
+		local w = Config.WEAPONS[wid]
+		if not w or not Combat.canShoot(plr) then
+			return
+		end
+		local ch = plr.Character
+		local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+		local head = ch and ch:FindFirstChild("Head") :: BasePart?
+		if not hum or hum.Health <= 0 or not head then
+			return
+		end
+		local now = os.clock()
+		if now - (lastShot[plr] or 0) < w.rate * 0.8 then
+			return
+		end
+		lastShot[plr] = now
+		if (origin - head.Position).Magnitude > 7 then
+			origin = head.Position
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { ch, Workspace:FindFirstChild("Gibs") :: Instance, Workspace:FindFirstChild("MonsterShots") :: Instance }
+		local ends = {}
+		local dealt, head_ = 0, false
+		for i = 1, math.min(#dirs, w.pellets) do
+			local d = dirs[i]
+			if typeof(d) ~= "Vector3" or d.Magnitude < 0.5 then
+				continue
+			end
+			d = d.Unit
+			local res = Workspace:Raycast(origin, d * w.range, params)
+			table.insert(ends, res and res.Position or origin + d * w.range)
+			if not res then
+				continue
+			end
+			local model = res.Instance:FindFirstAncestorOfClass("Model")
+			local h = model and model:FindFirstChildOfClass("Humanoid")
+			if not h or h.Health <= 0 or not model then
+				continue
+			end
+			local victim = Players:GetPlayerFromCharacter(model)
+			if victim then
+				if not Combat.canDamagePlayers(plr, victim) or model:FindFirstChildOfClass("ForceField") then
+					continue
+				end
+			elseif not model:GetAttribute("Monster") then
+				continue
+			end
+			local isHead = res.Instance.Name == "Head"
+			local dmg = w.damage * (isHead and Config.HEADSHOT_MULT or 1)
+			h:SetAttribute("LastAttacker", plr.UserId)
+			h:TakeDamage(dmg)
+			dealt += dmg
+			head_ = head_ or isHead
+		end
+		if dealt > 0 then
+			Hitmark:FireClient(plr, dealt, head_)
+		end
+		-- everyone else draws this player's tracers
+		for _, other in Players:GetPlayers() do
+			if other ~= plr then
+				Tracer:FireClient(other, plr, wid, origin, ends)
+			end
+		end
+	end)
+end
+
+return Combat
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="Script" referent="8">
+        <Properties>
+          <string name="Name">Main</string>
+          <token name="RunContext">0</token>
+          <string name="Source"><![CDATA[-- Round loop: intermission -> PvE (free, co-op waves) -> intermission -> PvP (costs a token) -> ...
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Arena = require(script.Parent.Arena)
+local Tokens = require(script.Parent.Tokens)
+local Combat = require(script.Parent.Combat)
+local Monsters = require(script.Parent.Monsters)
+
+-- remotes -------------------------------------------------------------------
+local remotes = Instance.new("Folder")
+remotes.Name = "Remotes"
+for _, n in { "Fire", "Tracer", "Hitmark", "Announce", "Feed", "BuyTokens", "Thunder" } do
+	local r = Instance.new("RemoteEvent")
+	r.Name = n
+	r.Parent = remotes
+end
+remotes.Parent = ReplicatedStorage
+local Announce = remotes.Announce :: RemoteEvent
+local Feed = remotes.Feed :: RemoteEvent
+
+Players.RespawnTime = Config.RESPAWN_TIME
+Players.CharacterAutoLoads = true
+
+Arena.build()
+Arena.lightningLoop(function()
+	(remotes.Thunder :: RemoteEvent):FireAllClients()
+end)
+Tokens.start()
+Combat.start(remotes)
+
+local function phase(): string
+	return Workspace:GetAttribute("Phase") or "Intermission"
+end
+local function setPhase(p: string)
+	Workspace:SetAttribute("Phase", p)
+	Workspace:SetAttribute("Wave", 0)
+	Workspace:SetAttribute("BossHP", 0)
+end
+local function announce(title: string, sub: string, secs: number)
+	Announce:FireAllClients(title, sub, secs)
+end
+
+Combat.canDamagePlayers = function(a: Player, b: Player): boolean
+	return phase() == "PvP" and a:GetAttribute("InRound") == true and b:GetAttribute("InRound") == true and a ~= b
+end
+Combat.canShoot = function(p: Player): boolean
+	return not (phase() == "PvP" and p:GetAttribute("InRound") ~= true)
+end
+
+local BuyTokens = remotes.BuyTokens :: RemoteEvent
+BuyTokens.OnServerEvent:Connect(function(p)
+	if not Tokens.promptPurchase(p) then
+		Announce:FireClient(p, "LOJA FECHADA", "A compra de fichas ainda não foi configurada", 3)
+	end
+end)
+
+-- spawning ------------------------------------------------------------------
+local function spawnFor(p: Player): CFrame
+	if phase() == "PvP" and p:GetAttribute("InRound") ~= true then
+		return CFrame.new(Arena.STAND + Vector3.new(0, 3, (math.random() - 0.5) * 40)) * CFrame.Angles(0, math.rad(90), 0)
+	end
+	-- the open spot farthest from everybody else
+	local others = {}
+	for _, o in Players:GetPlayers() do
+		local r = o ~= p and o.Character and o.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if r then
+			table.insert(others, r.Position)
+		end
+	end
+	local best, bestD = Arena.randomSpawn(), -1
+	for _ = 1, 10 do
+		local c = Arena.randomSpawn()
+		local m = math.huge
+		for _, o in others do
+			m = math.min(m, (o - c.Position).Magnitude)
+		end
+		if m > bestD then
+			best, bestD = c, m
+		end
+	end
+	return best
+end
+
+local function onCharacter(p: Player, ch: Model)
+	local hum = ch:WaitForChild("Humanoid") :: Humanoid
+	ch:WaitForChild("HumanoidRootPart")
+	task.defer(function()
+		ch:PivotTo(spawnFor(p))
+	end)
+	local ff = Instance.new("ForceField")
+	ff.Visible = true
+	ff.Parent = ch
+	task.delay(2, function()
+		ff:Destroy()
+	end)
+	hum.Died:Connect(function()
+		if phase() ~= "PvP" or p:GetAttribute("InRound") ~= true then
+			return
+		end
+		local tag = hum:GetAttribute("LastAttacker")
+		local killer = tag and Players:GetPlayerByUserId(tag :: number) or nil
+		if killer and killer ~= p and killer:GetAttribute("InRound") == true then
+			killer:SetAttribute("RoundKills", (killer:GetAttribute("RoundKills") or 0) + 1)
+			Tokens.addKill(killer)
+			Feed:FireAllClients(killer.DisplayName, p.DisplayName)
+		else
+			Feed:FireAllClients("", p.DisplayName)
+		end
+	end)
+end
+
+local function onPlayer(p: Player)
+	p:SetAttribute("InRound", false)
+	p:SetAttribute("RoundKills", 0)
+	p.CharacterAdded:Connect(function(ch)
+		onCharacter(p, ch)
+	end)
+	if p.Character then
+		task.spawn(onCharacter, p, p.Character)
+	end
+end
+Players.PlayerAdded:Connect(onPlayer)
+for _, p in Players:GetPlayers() do
+	onPlayer(p)
+end
+
+Monsters.onKilled = function(m: Model, killer: Player?)
+	local def = Config.MONSTERS[m:GetAttribute("Monster") :: string]
+	if killer then
+		Tokens.addKill(killer)
+		killer:SetAttribute("RoundKills", (killer:GetAttribute("RoundKills") or 0) + 1)
+	end
+	Feed:FireAllClients(killer and killer.DisplayName or "", def and def.name or "?")
+end
+
+-- rounds --------------------------------------------------------------------
+local function countdown(seconds: number, stop: (() -> boolean)?): boolean
+	for t = seconds, 0, -1 do
+		Workspace:SetAttribute("TimeLeft", t)
+		if stop and stop() then
+			return true
+		end
+		task.wait(1)
+	end
+	return false
+end
+
+local function playerPositions(): { Vector3 }
+	local out = {}
+	for _, p in Players:GetPlayers() do
+		local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if r then
+			table.insert(out, r.Position)
+		end
+	end
+	return out
+end
+
+local function runPvE()
+	setPhase("PvE")
+	for _, p in Players:GetPlayers() do
+		p:SetAttribute("RoundKills", 0)
+	end
+	announce("SOBREVIVÊNCIA", "Todos contra os monstros · grátis", 3)
+	local deadline = os.clock() + Config.PVE_TIME_LIMIT
+	local cleared = true
+	for wave = 1, Config.PVE_WAVES do
+		Workspace:SetAttribute("Wave", wave)
+		local last = wave == Config.PVE_WAVES
+		announce("ONDA " .. wave, last and "O CHEFÃO VEM AÍ" or "", 2.5)
+		task.wait(2.5)
+		local np = #Players:GetPlayers()
+		local count = 6 + wave * 4 + math.max(0, np - 1) * 3
+		local pool = { "capetinha" }
+		if wave >= 2 then
+			table.insert(pool, "brutamonte")
+			table.insert(pool, "olhudo")
+		end
+		if last then
+			Monsters.spawn("chefao", Arena.edgeSpawn(playerPositions()))
+		end
+		local spawned = 0
+		while os.clock() < deadline do
+			if spawned < count and Monsters.count() < 24 then
+				Monsters.spawn(pool[math.random(#pool)], Arena.edgeSpawn(playerPositions()))
+				spawned += 1
+			end
+			local boss = Monsters.boss()
+			if boss then
+				local h = boss:FindFirstChildOfClass("Humanoid")
+				Workspace:SetAttribute("BossHP", h and h.Health / h.MaxHealth or 0)
+			else
+				Workspace:SetAttribute("BossHP", 0)
+			end
+			Workspace:SetAttribute("TimeLeft", math.max(0, math.floor(deadline - os.clock())))
+			if spawned >= count and Monsters.count() == 0 then
+				break
+			end
+			if #Players:GetPlayers() == 0 then
+				break
+			end
+			task.wait(0.6)
+		end
+		if os.clock() >= deadline then
+			cleared = false
+			break
+		end
+	end
+	Monsters.clear()
+	if cleared then
+		announce("A PRACINHA SOBREVIVEU", "Próxima: PvP valendo ficha", 4)
+	else
+		announce("TEMPO ESGOTADO", "Os monstros venceram dessa vez", 4)
+	end
+	task.wait(4)
+end
+
+local function runPvP(inRound: { Player })
+	setPhase("PvP")
+	Workspace:SetAttribute("KillTarget", Config.PVP_KILL_TARGET)
+	for _, p in Players:GetPlayers() do
+		p:SetAttribute("RoundKills", 0)
+		p:LoadCharacter()
+	end
+	announce("PvP · TODOS CONTRA TODOS", "Primeiro a " .. Config.PVP_KILL_TARGET .. " abates vence", 3)
+	countdown(Config.PVP_DURATION, function()
+		local alive = 0
+		for _, p in inRound do
+			if p.Parent then
+				alive += 1
+				if (p:GetAttribute("RoundKills") or 0) >= Config.PVP_KILL_TARGET then
+					return true
+				end
+			end
+		end
+		return alive < 2
+	end)
+	local winner, best, tie = nil, 0, false
+	for _, p in inRound do
+		if p.Parent then
+			local k = p:GetAttribute("RoundKills") or 0
+			if k > best then
+				winner, best, tie = p, k, false
+			elseif k == best and k > 0 then
+				tie = true
+			end
+		end
+	end
+	if winner and not tie then
+		Tokens.addWin(winner)
+		announce("VENCEDOR: " .. winner.DisplayName, best .. " abates · +1 vitória no ranking", 5)
+	else
+		announce("EMPATE", "Ninguém levou essa", 4)
+	end
+	setPhase("Results")
+	task.wait(5)
+	for _, p in Players:GetPlayers() do
+		p:SetAttribute("InRound", false)
+		p:LoadCharacter()
+	end
+end
+
+task.spawn(function()
+	local nextMode = "PvE"
+	while true do
+		setPhase("Intermission")
+		Workspace:SetAttribute("NextMode", nextMode)
+		countdown(Config.INTERMISSION)
+		if #Players:GetPlayers() == 0 then
+			task.wait(2)
+			continue
+		end
+		if nextMode == "PvP" then
+			local paid = {}
+			for _, p in Players:GetPlayers() do
+				if Tokens.spend(p, Config.PVP_ENTRY_COST) then
+					p:SetAttribute("InRound", true)
+					table.insert(paid, p)
+				else
+					p:SetAttribute("InRound", false)
+					Announce:FireClient(p, "SEM FICHAS", "Você assiste da arquibancada nesta rodada", 4)
+				end
+			end
+			if #paid < Config.MIN_PLAYERS_PVP then
+				for _, p in paid do
+					Tokens.add(p, Config.PVP_ENTRY_COST) -- refund
+					p:SetAttribute("InRound", false)
+				end
+				announce("PvP CANCELADO", "Precisa de " .. Config.MIN_PLAYERS_PVP .. " jogadores com ficha · ficha devolvida", 4)
+				task.wait(4)
+			else
+				runPvP(paid)
+			end
+			nextMode = "PvE"
+		else
+			runPvE()
+			nextMode = #Players:GetPlayers() >= Config.MIN_PLAYERS_PVP and "PvP" or "PvE"
+		end
+	end
+end)
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="9">
+        <Properties>
+          <string name="Name">Monsters</string>
+          <string name="Source"><![CDATA[-- Voxel monsters for PvE. Each is a Model of blocks around a HumanoidRootPart; legs and arms hang on
+-- Motor6Ds named Hip_L/Hip_R/Sh_L/Sh_R so clients can swing them. AI runs on the server.
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local Monsters = {}
+Monsters.onKilled = nil :: ((model: Model, killer: Player?) -> ())?
+
+local folder = Instance.new("Folder")
+folder.Name = "Monsters"
+folder.Parent = Workspace
+local gibs = Instance.new("Folder")
+gibs.Name = "Gibs"
+gibs.Parent = Workspace
+local shots = Instance.new("Folder")
+shots.Name = "MonsterShots"
+shots.Parent = Workspace
+
+local function rgb(r: number, g: number, b: number)
+	return Color3.fromRGB(r, g, b)
+end
+
+-- body plans, in studs at scale 1: { name, size, offset from root centre, colour, material?, joint? }
+-- joint = "Hip_L" etc: the part hangs from its top edge on a Motor6D
+type Piece = { n: string, s: Vector3, o: Vector3, c: Color3, m: Enum.Material?, j: string? }
+local PLANS: { [string]: { leg: number, root: Vector3, pieces: { Piece } } } = {
+	capetinha = {
+		leg = 1.8,
+		root = Vector3.new(1.8, 2, 1),
+		pieces = {
+			{ n = "Torso", s = Vector3.new(2, 1.9, 1.1), o = Vector3.new(0, 0.95, 0), c = rgb(170, 34, 18) },
+			{ n = "Belly", s = Vector3.new(1.4, 1.1, 0.2), o = Vector3.new(0, 0.7, -0.6), c = rgb(210, 70, 40) },
+			{ n = "Head", s = Vector3.new(1.5, 1.4, 1.4), o = Vector3.new(0, 2.6, 0), c = rgb(176, 32, 16) },
+			{ n = "HornL", s = Vector3.new(0.35, 0.8, 0.35), o = Vector3.new(-0.5, 3.6, 0), c = rgb(110, 14, 8) },
+			{ n = "HornR", s = Vector3.new(0.35, 0.8, 0.35), o = Vector3.new(0.5, 3.6, 0), c = rgb(110, 14, 8) },
+			{ n = "EyeL", s = Vector3.new(0.3, 0.25, 0.1), o = Vector3.new(-0.35, 2.75, -0.72), c = rgb(255, 230, 40), m = Enum.Material.Neon },
+			{ n = "EyeR", s = Vector3.new(0.3, 0.25, 0.1), o = Vector3.new(0.35, 2.75, -0.72), c = rgb(255, 230, 40), m = Enum.Material.Neon },
+			{ n = "Mouth", s = Vector3.new(0.9, 0.2, 0.1), o = Vector3.new(0, 2.2, -0.72), c = rgb(30, 4, 4) },
+			{ n = "LegL", s = Vector3.new(0.7, 1.8, 0.7), o = Vector3.new(-0.5, -0.9, 0), c = rgb(130, 22, 12), j = "Hip_L" },
+			{ n = "LegR", s = Vector3.new(0.7, 1.8, 0.7), o = Vector3.new(0.5, -0.9, 0), c = rgb(130, 22, 12), j = "Hip_R" },
+			{ n = "ArmL", s = Vector3.new(0.6, 1.7, 0.6), o = Vector3.new(-1.35, 0.95, 0), c = rgb(170, 34, 18), j = "Sh_L" },
+			{ n = "ArmR", s = Vector3.new(0.6, 1.7, 0.6), o = Vector3.new(1.35, 0.95, 0), c = rgb(170, 34, 18), j = "Sh_R" },
+		},
+	},
+	brutamonte = {
+		leg = 2,
+		root = Vector3.new(2.6, 2, 1.4),
+		pieces = {
+			{ n = "Torso", s = Vector3.new(3, 2.4, 2), o = Vector3.new(0, 1.2, 0), c = rgb(170, 54, 104) },
+			{ n = "Hump", s = Vector3.new(2.4, 1, 1.6), o = Vector3.new(0, 2.6, 0.3), c = rgb(140, 40, 84) },
+			{ n = "Head", s = Vector3.new(2.2, 1.8, 1.8), o = Vector3.new(0, 2.4, -1.4), c = rgb(176, 58, 110) },
+			{ n = "Jaw", s = Vector3.new(2, 0.6, 1.2), o = Vector3.new(0, 1.4, -1.8), c = rgb(130, 36, 76) },
+			{ n = "Teeth", s = Vector3.new(1.8, 0.3, 0.2), o = Vector3.new(0, 1.8, -2.35), c = rgb(240, 236, 220) },
+			{ n = "HornL", s = Vector3.new(0.4, 1, 0.4), o = Vector3.new(-0.9, 3.6, -1.4), c = rgb(240, 220, 190) },
+			{ n = "HornR", s = Vector3.new(0.4, 1, 0.4), o = Vector3.new(0.9, 3.6, -1.4), c = rgb(240, 220, 190) },
+			{ n = "EyeL", s = Vector3.new(0.35, 0.3, 0.1), o = Vector3.new(-0.5, 2.9, -2.32), c = rgb(255, 80, 255), m = Enum.Material.Neon },
+			{ n = "EyeR", s = Vector3.new(0.35, 0.3, 0.1), o = Vector3.new(0.5, 2.9, -2.32), c = rgb(255, 80, 255), m = Enum.Material.Neon },
+			{ n = "LegL", s = Vector3.new(1, 2, 1), o = Vector3.new(-0.8, -1, 0), c = rgb(130, 34, 68), j = "Hip_L" },
+			{ n = "LegR", s = Vector3.new(1, 2, 1), o = Vector3.new(0.8, -1, 0), c = rgb(130, 34, 68), j = "Hip_R" },
+		},
+	},
+	olhudo = {
+		leg = 7,
+		root = Vector3.new(3, 2, 3),
+		pieces = {
+			{ n = "Body", s = Vector3.new(4.4, 4, 4), o = Vector3.new(0, 0.5, 0), c = rgb(196, 56, 56) },
+			{ n = "Eye", s = Vector3.new(1.4, 1.4, 0.2), o = Vector3.new(0, 1.1, -2.05), c = rgb(70, 255, 70), m = Enum.Material.Neon },
+			{ n = "Pupil", s = Vector3.new(0.5, 0.7, 0.1), o = Vector3.new(0, 1.1, -2.16), c = rgb(10, 30, 10) },
+			{ n = "Mouth", s = Vector3.new(2.6, 0.7, 0.2), o = Vector3.new(0, -0.6, -2.05), c = rgb(50, 6, 6) },
+			{ n = "Teeth", s = Vector3.new(2.4, 0.25, 0.1), o = Vector3.new(0, -0.35, -2.16), c = rgb(240, 236, 220) },
+			{ n = "HornL", s = Vector3.new(0.5, 1, 0.5), o = Vector3.new(-1.3, 3, 0), c = rgb(240, 220, 190) },
+			{ n = "HornR", s = Vector3.new(0.5, 1, 0.5), o = Vector3.new(1.3, 3, 0), c = rgb(240, 220, 190) },
+		},
+	},
+}
+PLANS.chefao = {
+	leg = PLANS.capetinha.leg,
+	root = PLANS.capetinha.root,
+	pieces = table.clone(PLANS.capetinha.pieces),
+}
+table.insert(PLANS.chefao.pieces, { n = "Crown", s = Vector3.new(1.7, 0.4, 1.6), o = Vector3.new(0, 3.45, 0), c = rgb(230, 180, 40), m = Enum.Material.Metal })
+table.insert(PLANS.chefao.pieces, { n = "Plate", s = Vector3.new(2.1, 0.9, 0.2), o = Vector3.new(0, 1.35, -0.62), c = rgb(90, 90, 96), m = Enum.Material.DiamondPlate })
+
+local function build(kind: string, at: Vector3): Model
+	local def = Config.MONSTERS[kind]
+	local plan = PLANS[kind]
+	local s = def.scale
+	local model = Instance.new("Model")
+	model.Name = kind
+	local root = Instance.new("Part")
+	root.Name = "HumanoidRootPart"
+	root.Size = plan.root * s
+	root.Transparency = 1
+	root.CanCollide = true
+	root.TopSurface = Enum.SurfaceType.Smooth
+	root.BottomSurface = Enum.SurfaceType.Smooth
+	local hip = plan.leg * s
+	root.CFrame = CFrame.new(at + Vector3.new(0, hip + root.Size.Y / 2 + 0.5, 0))
+	root.Parent = model
+	model.PrimaryPart = root
+	for _, pc in plan.pieces do
+		local p = Instance.new("Part")
+		p.Name = pc.n
+		p.Size = pc.s * s
+		p.Color = pc.c
+		p.Material = pc.m or Enum.Material.SmoothPlastic
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p.CanCollide = false
+		p.Massless = true
+		p.CastShadow = false
+		-- offsets are from the bottom of the root's top half: y = 0 is the hip line
+		local off = pc.o * s + Vector3.new(0, -root.Size.Y / 2, 0)
+		p.CFrame = root.CFrame * CFrame.new(off)
+		p.Parent = model
+		if pc.j then
+			local m = Instance.new("Motor6D")
+			m.Name = pc.j
+			m.Part0 = root
+			m.Part1 = p
+			local top = off + Vector3.new(0, p.Size.Y / 2, 0)
+			m.C0 = CFrame.new(top)
+			m.C1 = CFrame.new(0, p.Size.Y / 2, 0)
+			m.Parent = root
+		else
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = root
+			w.Part1 = p
+			w.Parent = p
+		end
+	end
+	local hum = Instance.new("Humanoid")
+	hum.HipHeight = hip
+	hum.MaxHealth = def.hp
+	hum.Health = def.hp
+	hum.WalkSpeed = def.speed
+	hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	hum.BreakJointsOnDeath = false
+	hum.RequiresNeck = false
+	hum.Parent = model
+	model:SetAttribute("Monster", kind)
+	model:SetAttribute("Scale", s)
+	model.Parent = folder
+	root:SetNetworkOwner(nil)
+	return model
+end
+
+-- the monster falls apart into its blocks
+local function shatter(model: Model)
+	for _, d in model:GetDescendants() do
+		if d:IsA("WeldConstraint") or d:IsA("Motor6D") then
+			d:Destroy()
+		end
+	end
+	local root = model.PrimaryPart
+	local c = root and root.Position or Vector3.zero
+	for _, p in model:GetChildren() do
+		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
+			p.Massless = false
+			p.CanCollide = true
+			p.CanQuery = false
+			local dir = (p.Position - c)
+			dir = Vector3.new(dir.X, math.abs(dir.Y) + 1.5, dir.Z).Unit
+			p.AssemblyLinearVelocity = dir * (25 + math.random() * 25)
+			p.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, math.random() - 0.5, math.random() - 0.5) * 20
+		end
+	end
+	if root then
+		root:Destroy()
+	end
+	model.Parent = gibs
+	Debris:AddItem(model, 3)
+end
+
+local function alivePlayers(): { { plr: Player, root: BasePart, hum: Humanoid } }
+	local out = {}
+	for _, p in Players:GetPlayers() do
+		local ch = p.Character
+		local h = ch and ch:FindFirstChildOfClass("Humanoid")
+		local r = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if h and r and h.Health > 0 and r.Position.X < 106 then -- not on the spectator stand
+			table.insert(out, { plr = p, root = r, hum = h })
+		end
+	end
+	return out
+end
+
+-- a slow, visible fireball (monsters only)
+local function fireball(from: Vector3, dir: Vector3, dmg: number, speed: number)
+	local b = Instance.new("Part")
+	b.Shape = Enum.PartType.Ball
+	b.Size = Vector3.new(1.6, 1.6, 1.6)
+	b.Material = Enum.Material.Neon
+	b.Color = Color3.fromRGB(255, 110, 30)
+	b.Anchored = true
+	b.CanCollide = false
+	b.CanQuery = false
+	b.CastShadow = false
+	b.Position = from
+	local light = Instance.new("PointLight")
+	light.Color = b.Color
+	light.Range = 10
+	light.Parent = b
+	b.Parent = shots
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { folder, gibs, shots }
+	local t = 0
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		t += dt
+		local step = dir * speed * dt
+		local hit = Workspace:Raycast(b.Position, step, params)
+		if hit or t > 5 then
+			if hit then
+				local m = hit.Instance:FindFirstAncestorOfClass("Model")
+				local h = m and m:FindFirstChildOfClass("Humanoid")
+				if h and Players:GetPlayerFromCharacter(m) then
+					h:TakeDamage(dmg)
+				end
+			end
+			conn:Disconnect()
+			b:Destroy()
+			return
+		end
+		b.Position += step
+	end)
+end
+
+local active: { [Model]: { kind: string, hum: Humanoid, root: BasePart, cd: number, fire: number, stuck: number, lastPos: Vector3 } } = {}
+
+function Monsters.spawn(kind: string, at: Vector3): Model
+	local m = build(kind, at)
+	local hum = m:FindFirstChildOfClass("Humanoid") :: Humanoid
+	local entry = { kind = kind, hum = hum, root = m.PrimaryPart :: BasePart, cd = 0, fire = math.random() * 2, stuck = 0, lastPos = at }
+	active[m] = entry
+	hum.Died:Connect(function()
+		active[m] = nil
+		local tag = hum:GetAttribute("LastAttacker")
+		local killer = tag and Players:GetPlayerByUserId(tag :: number) or nil
+		if Monsters.onKilled then
+			Monsters.onKilled(m, killer)
+		end
+		shatter(m)
+	end)
+	return m
+end
+
+function Monsters.count(): number
+	local n = 0
+	for _ in active do
+		n += 1
+	end
+	return n
+end
+
+function Monsters.clear()
+	for m in active do
+		m:Destroy()
+	end
+	table.clear(active)
+	shots:ClearAllChildren()
+end
+
+function Monsters.boss(): Model?
+	for m, e in active do
+		if e.kind == "chefao" then
+			return m
+		end
+	end
+	return nil
+end
+
+-- AI tick
+local acc = 0
+RunService.Heartbeat:Connect(function(dt)
+	acc += dt
+	if acc < 0.15 then
+		return
+	end
+	local step = acc
+	acc = 0
+	local targets = alivePlayers()
+	for m, e in active do
+		if e.hum.Health <= 0 or not e.root.Parent then
+			continue
+		end
+		local def = Config.MONSTERS[e.kind]
+		local pos = e.root.Position
+		local best, bestD = nil, math.huge
+		for _, t in targets do
+			local d = (t.root.Position - pos).Magnitude
+			if d < bestD then
+				best, bestD = t, d
+			end
+		end
+		e.cd = math.max(0, e.cd - step)
+		e.fire -= step
+		if not best then
+			e.hum:MoveTo(pos)
+			continue
+		end
+		local tp = best.root.Position
+		if def.kind == "ranged" then
+			-- keep a distance and spit
+			local away = (pos - tp) * Vector3.new(1, 0, 1)
+			local goal = bestD > 55 and tp or (bestD < 30 and pos + away.Unit * 12 or pos)
+			e.hum:MoveTo(goal)
+			if e.fire <= 0 and bestD < 120 then
+				e.fire = def.fireEvery
+				m:SetAttribute("Spit", os.clock())
+				local from = pos + Vector3.new(0, 1, 0)
+				fireball(from, (tp - from).Unit, def.damage, 60)
+			end
+		else
+			e.hum:MoveTo(tp)
+			local reach = def.reach * 0.7 + 1.5 * (def.scale or 1)
+			if bestD < reach and e.cd <= 0 then
+				e.cd = 0.9
+				m:SetAttribute("Attack", os.clock())
+				best.hum:TakeDamage(def.damage)
+			end
+			if def.kind == "boss" and e.fire <= 0 then
+				e.fire = def.fireEvery
+				m:SetAttribute("Spit", os.clock())
+				for i = 1, 12 do
+					local a = i / 12 * math.pi * 2
+					fireball(pos + Vector3.new(0, 2, 0), Vector3.new(math.cos(a), 0, math.sin(a)), 12, 45)
+				end
+			end
+		end
+		-- jump over low cover when stuck
+		if (pos - e.lastPos).Magnitude < 0.4 * step * def.speed and bestD > 8 then
+			e.stuck += step
+			if e.stuck > 0.5 then
+				e.hum.Jump = true
+				e.stuck = 0
+			end
+		else
+			e.stuck = 0
+		end
+		e.lastPos = pos
+	end
+end)
+
+return Monsters
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="10">
+        <Properties>
+          <string name="Name">Tokens</string>
+          <string name="Source"><![CDATA[-- Fichas: saved per player, free recharge up to a cap, bought with a Developer Product.
+-- In Studio without "Enable Studio Access to API Services" the DataStore is unavailable:
+-- everything still works for the session, nothing is saved.
+local DataStoreService = game:GetService("DataStoreService")
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+
+local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Config"))
+
+local Tokens = {}
+
+type Data = { tokens: number, lastRegen: number, wins: number, kills: number, saveOk: boolean }
+local data: { [Player]: Data } = {}
+
+local store: DataStore? = nil
+local receipts: DataStore? = nil
+do
+	local ok, res = pcall(function()
+		return DataStoreService:GetDataStore("Fichas_v1")
+	end)
+	if ok then
+		store = res
+	end
+	local ok2, res2 = pcall(function()
+		return DataStoreService:GetDataStore("Recibos_v1")
+	end)
+	if ok2 then
+		receipts = res2
+	end
+end
+
+local function publish(plr: Player)
+	local d = data[plr]
+	if not d then
+		return
+	end
+	plr:SetAttribute("Tokens", d.tokens)
+	local nextIn = 0
+	if d.tokens < Config.FREE_TOKEN_CAP then
+		nextIn = math.max(0, Config.TOKEN_REGEN_SECONDS - (os.time() - d.lastRegen))
+	end
+	plr:SetAttribute("NextToken", nextIn)
+	local ls = plr:FindFirstChild("leaderstats")
+	if ls then
+		(ls:FindFirstChild("Vitorias") :: IntValue).Value = d.wins;
+		(ls:FindFirstChild("Abates") :: IntValue).Value = d.kills
+	end
+end
+
+local function regen(d: Data)
+	if d.tokens >= Config.FREE_TOKEN_CAP then
+		d.lastRegen = os.time()
+		return
+	end
+	local elapsed = os.time() - d.lastRegen
+	local gained = math.floor(elapsed / Config.TOKEN_REGEN_SECONDS)
+	if gained > 0 then
+		d.tokens = math.min(Config.FREE_TOKEN_CAP, d.tokens + gained)
+		d.lastRegen += gained * Config.TOKEN_REGEN_SECONDS
+		if d.tokens >= Config.FREE_TOKEN_CAP then
+			d.lastRegen = os.time()
+		end
+	end
+end
+
+local function save(plr: Player)
+	local d = data[plr]
+	if not d or not store or not d.saveOk then
+		return
+	end
+	pcall(function()
+		(store :: DataStore):SetAsync("p_" .. plr.UserId, { tokens = d.tokens, lastRegen = d.lastRegen, wins = d.wins, kills = d.kills })
+	end)
+end
+
+local function load(plr: Player)
+	local d: Data = { tokens = Config.START_TOKENS, lastRegen = os.time(), wins = 0, kills = 0, saveOk = store ~= nil }
+	if store then
+		local ok, saved = pcall(function()
+			return (store :: DataStore):GetAsync("p_" .. plr.UserId)
+		end)
+		if ok and type(saved) == "table" then
+			d.tokens = tonumber(saved.tokens) or d.tokens
+			d.lastRegen = tonumber(saved.lastRegen) or d.lastRegen
+			d.wins = tonumber(saved.wins) or 0
+			d.kills = tonumber(saved.kills) or 0
+		elseif not ok then
+			d.saveOk = false -- never overwrite a save we could not read
+		end
+	end
+	regen(d)
+	data[plr] = d
+
+	local ls = Instance.new("Folder")
+	ls.Name = "leaderstats"
+	local k = Instance.new("IntValue")
+	k.Name = "Abates"
+	k.Parent = ls
+	local w = Instance.new("IntValue")
+	w.Name = "Vitorias"
+	w.Parent = ls
+	ls.Parent = plr
+	publish(plr)
+end
+
+function Tokens.get(plr: Player): number
+	local d = data[plr]
+	return d and d.tokens or 0
+end
+
+function Tokens.spend(plr: Player, n: number): boolean
+	local d = data[plr]
+	if not d then
+		return false
+	end
+	regen(d)
+	if d.tokens < n then
+		return false
+	end
+	local wasFull = d.tokens >= Config.FREE_TOKEN_CAP
+	d.tokens -= n
+	if wasFull then
+		d.lastRegen = os.time() -- the recharge clock starts when you drop below the cap
+	end
+	publish(plr)
+	save(plr)
+	return true
+end
+
+function Tokens.add(plr: Player, n: number)
+	local d = data[plr]
+	if not d then
+		return
+	end
+	d.tokens += n
+	publish(plr)
+	save(plr)
+end
+
+function Tokens.addWin(plr: Player)
+	local d = data[plr]
+	if d then
+		d.wins += 1
+		publish(plr)
+		save(plr)
+	end
+end
+
+function Tokens.addKill(plr: Player)
+	local d = data[plr]
+	if d then
+		d.kills += 1
+		publish(plr)
+	end
+end
+
+function Tokens.promptPurchase(plr: Player): boolean
+	if Config.TOKEN_PRODUCT_ID == 0 then
+		return false
+	end
+	MarketplaceService:PromptProductPurchase(plr, Config.TOKEN_PRODUCT_ID)
+	return true
+end
+
+function Tokens.start()
+	Players.PlayerAdded:Connect(load)
+	for _, p in Players:GetPlayers() do
+		task.spawn(load, p)
+	end
+	Players.PlayerRemoving:Connect(function(p)
+		save(p)
+		data[p] = nil
+	end)
+	game:BindToClose(function()
+		for p in data do
+			save(p)
+		end
+	end)
+	-- recharge tick + periodic save
+	task.spawn(function()
+		local n = 0
+		while true do
+			task.wait(5)
+			n += 1
+			for p, d in data do
+				local before = d.tokens
+				regen(d)
+				publish(p)
+				if d.tokens ~= before or n % 24 == 0 then
+					save(p)
+				end
+			end
+		end
+	end)
+	-- Robux purchase: each receipt is granted exactly once (recorded before granting)
+	MarketplaceService.ProcessReceipt = function(info)
+		if info.ProductId ~= Config.TOKEN_PRODUCT_ID then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		local plr = Players:GetPlayerByUserId(info.PlayerId)
+		if not plr or not data[plr] then
+			return Enum.ProductPurchaseDecision.NotProcessedYet
+		end
+		local key = "r_" .. info.PurchaseId
+		local already = false
+		if receipts then
+			local ok = pcall(function()
+				(receipts :: DataStore):UpdateAsync(key, function(old)
+					if old then
+						already = true
+						return nil
+					end
+					return true
+				end)
+			end)
+			if not ok then
+				return Enum.ProductPurchaseDecision.NotProcessedYet
+			end
+		end
+		if not already then
+			Tokens.add(plr, Config.TOKEN_PRODUCT_AMOUNT)
+		end
+		return Enum.ProductPurchaseDecision.PurchaseGranted
+	end
+end
+
+return Tokens
+]]></string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="SoundService" referent="11">
+    <Properties>
+      <string name="Name">SoundService</string>
+    </Properties>
+  </Item>
+  <Item class="StarterPlayer" referent="12">
+    <Properties>
+      <string name="Name">StarterPlayer</string>
+      <token name="CameraMode">1</token>
+      <float name="CharacterJumpPower">50</float>
+      <float name="CharacterWalkSpeed">22</float>
+    </Properties>
+    <Item class="StarterPlayerScripts" referent="13">
+      <Properties>
+        <string name="Name">StarterPlayerScripts</string>
+      </Properties>
+      <Item class="Folder" referent="14">
+        <Properties>
+          <string name="Name">Client</string>
+        </Properties>
+        <Item class="LocalScript" referent="15">
+          <Properties>
+            <string name="Name">Main</string>
+            <string name="Source"><![CDATA[-- Client: first-person guns, fast tracers, HUD, sounds, monster limb animation.
+local ContextActionService = game:GetService("ContextActionService")
+local Debris = game:GetService("Debris")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local Fire = Remotes:WaitForChild("Fire") :: RemoteEvent
+local Tracer = Remotes:WaitForChild("Tracer") :: RemoteEvent
+local Hitmark = Remotes:WaitForChild("Hitmark") :: RemoteEvent
+local Announce = Remotes:WaitForChild("Announce") :: RemoteEvent
+local Feed = Remotes:WaitForChild("Feed") :: RemoteEvent
+local BuyTokens = Remotes:WaitForChild("BuyTokens") :: RemoteEvent
+local Thunder = Remotes:WaitForChild("Thunder") :: RemoteEvent
+
+local player = Players.LocalPlayer
+local camera = Workspace.CurrentCamera
+UserInputService.MouseIconEnabled = false
+
+local fx = Instance.new("Folder")
+fx.Name = "ClientFX"
+fx.Parent = Workspace
+
+-- sounds ----------------------------------------------------------------------
+local function sound(name: string, volume: number, at: Vector3?)
+	local id = Config.SOUNDS[name]
+	if not id or id == "" then
+		return
+	end
+	local s = Instance.new("Sound")
+	s.SoundId = id
+	s.Volume = volume
+	s.PlaybackSpeed = 0.92 + math.random() * 0.16 -- no two shots sound the same
+	if at then
+		local p = Instance.new("Part")
+		p.Anchored, p.CanCollide, p.CanQuery, p.Transparency = true, false, false, 1
+		p.Size = Vector3.one
+		p.Position = at
+		p.Parent = fx
+		s.Parent = p
+		s.RollOffMaxDistance = 300
+		s.Ended:Connect(function()
+			p:Destroy()
+		end)
+		Debris:AddItem(p, 6)
+	else
+		s.Parent = SoundService
+		s.Ended:Connect(function()
+			s:Destroy()
+		end)
+		Debris:AddItem(s, 6)
+	end
+	s:Play()
+end
+if Config.MUSIC ~= "" then
+	local m = Instance.new("Sound")
+	m.SoundId = Config.MUSIC
+	m.Looped = true
+	m.Volume = 0.35
+	m.Parent = SoundService
+	m:Play()
+end
+Thunder.OnClientEvent:Connect(function()
+	sound("thunder", 0.8)
+end)
+
+-- view-model guns (blocky, local only) ---------------------------------------------
+local GUN_PLANS = {
+	-- {size, offset, colour, material?} ; the part named Tip marks the muzzle
+	[1] = {
+		{ Vector3.new(0.28, 0.32, 1.3), Vector3.new(0, 0.05, -0.4), Color3.fromRGB(60, 62, 70) },
+		{ Vector3.new(0.3, 0.12, 1.32), Vector3.new(0, 0.26, -0.4), Color3.fromRGB(34, 34, 38) },
+		{ Vector3.new(0.24, 0.6, 0.32), Vector3.new(0, -0.35, 0.05), Color3.fromRGB(70, 44, 28), Enum.Material.Wood },
+		{ Vector3.new(0.12, 0.12, 0.12), Vector3.new(0, 0.08, -1.1), Color3.fromRGB(20, 20, 20), nil, "Tip" },
+	},
+	[2] = {
+		{ Vector3.new(0.34, 0.3, 2.2), Vector3.new(0, 0.1, -0.9), Color3.fromRGB(58, 58, 64), Enum.Material.Metal },
+		{ Vector3.new(0.3, 0.26, 1), Vector3.new(0, -0.14, -0.9), Color3.fromRGB(110, 70, 38), Enum.Material.Wood },
+		{ Vector3.new(0.3, 0.36, 0.9), Vector3.new(0, -0.1, 0.45), Color3.fromRGB(96, 60, 32), Enum.Material.Wood },
+		{ Vector3.new(0.12, 0.12, 0.12), Vector3.new(0, 0.12, -2.05), Color3.fromRGB(20, 20, 20), nil, "Tip" },
+	},
+	[3] = {
+		{ Vector3.new(0.5, 0.5, 1.4), Vector3.new(0, 0, -0.4), Color3.fromRGB(52, 54, 60), Enum.Material.Metal },
+		{ Vector3.new(0.36, 0.36, 1.3), Vector3.new(0, 0.02, -1.6), Color3.fromRGB(80, 82, 90), Enum.Material.Metal },
+		{ Vector3.new(0.5, 0.16, 0.6), Vector3.new(0, 0.33, -0.2), Color3.fromRGB(230, 190, 40) },
+		{ Vector3.new(0.3, 0.55, 0.3), Vector3.new(0, -0.45, 0), Color3.fromRGB(34, 34, 38) },
+		{ Vector3.new(0.12, 0.12, 0.12), Vector3.new(0, 0.02, -2.3), Color3.fromRGB(20, 20, 20), nil, "Tip" },
+	},
+}
+local guns: { [number]: Model } = {}
+for id, plan in GUN_PLANS do
+	local m = Instance.new("Model")
+	m.Name = "Gun" .. id
+	local base = Instance.new("Part")
+	base.Name = "Base"
+	base.Size = Vector3.new(0.1, 0.1, 0.1)
+	base.Transparency = 1
+	base.Anchored, base.CanCollide, base.CanQuery, base.CastShadow = true, false, false, false
+	base.Parent = m
+	m.PrimaryPart = base
+	for _, pc in plan do
+		local p = Instance.new("Part")
+		p.Size = pc[1]
+		p.Color = pc[3]
+		p.Material = pc[4] or Enum.Material.SmoothPlastic
+		p.Name = pc[5] or "Body"
+		p.Anchored, p.CanCollide, p.CanQuery, p.CastShadow = true, false, false, false
+		p.CFrame = CFrame.new(pc[2])
+		p.Parent = m
+	end
+	-- pieces are placed relative to the origin; PivotTo moves the whole gun
+	m:PivotTo(CFrame.new())
+	guns[id] = m
+end
+local flash = Instance.new("Part")
+flash.Size = Vector3.new(0.5, 0.5, 0.5)
+flash.Material = Enum.Material.Neon
+flash.Color = Color3.fromRGB(255, 210, 120)
+flash.Anchored, flash.CanCollide, flash.CanQuery, flash.CastShadow = true, false, false, false
+flash.Transparency = 1
+local flashLight = Instance.new("PointLight")
+flashLight.Color = flash.Color
+flashLight.Range = 16
+flashLight.Brightness = 0
+flashLight.Parent = flash
+flash.Parent = camera
+
+local current = 1
+local function equip(id: number)
+	current = id
+	for gid, g in guns do
+		g.Parent = gid == id and camera or nil
+	end
+end
+equip(1)
+
+-- shooting ----------------------------------------------------------------------
+local firing, nextShot, recoil, kickBack, raise = false, 0, 0, 0, 0
+local tracers: { { part: BasePart, from: Vector3, to: Vector3, t: number, len: number, impact: boolean } } = {}
+
+local function tipPosition(): Vector3
+	local tip = guns[current]:FindFirstChild("Tip") :: BasePart?
+	return tip and tip.Position or camera.CFrame.Position
+end
+
+local function impact(at: Vector3, normal: Vector3?, blood: boolean)
+	local p = Instance.new("Part")
+	p.Anchored, p.CanCollide, p.CanQuery, p.Transparency = true, false, false, 1
+	p.Size = Vector3.new(0.2, 0.2, 0.2)
+	p.CFrame = CFrame.lookAt(at, at + (normal or Vector3.yAxis))
+	local e = Instance.new("ParticleEmitter")
+	e.Enabled = false
+	e.Speed = NumberRange.new(12, 26)
+	e.Lifetime = NumberRange.new(0.15, 0.35)
+	e.SpreadAngle = Vector2.new(50, 50)
+	e.EmissionDirection = Enum.NormalId.Front
+	e.Size = NumberSequence.new(blood and 0.35 or 0.18, 0)
+	e.LightEmission = blood and 0 or 1
+	e.Color = ColorSequence.new(blood and Color3.fromRGB(150, 20, 20) or Color3.fromRGB(255, 220, 140))
+	e.Acceleration = Vector3.new(0, -60, 0)
+	e.Parent = p
+	p.Parent = fx
+	e:Emit(blood and 10 or 7)
+	Debris:AddItem(p, 0.6)
+end
+
+local function addTracer(from: Vector3, to: Vector3, impactAtEnd: boolean)
+	local p = Instance.new("Part")
+	p.Material = Enum.Material.Neon
+	p.Color = Color3.fromRGB(255, 233, 170)
+	p.Anchored, p.CanCollide, p.CanQuery, p.CastShadow = true, false, false, false
+	local dist = (to - from).Magnitude
+	local len = math.min(7, dist)
+	p.Size = Vector3.new(0.09, 0.09, len)
+	p.Parent = fx
+	table.insert(tracers, { part = p, from = from, to = to, t = 0, len = len, impact = impactAtEnd })
+end
+
+local function shoot()
+	local w = Config.WEAPONS[current]
+	local ch = player.Character
+	local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+	local camCF = camera.CFrame
+	local origin = camCF.Position
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { ch :: Instance, fx, camera }
+	local dirs = {}
+	local tip = tipPosition()
+	for _ = 1, w.pellets do
+		local d = (camCF.LookVector + camCF.RightVector * (math.random() - 0.5) * 2 * w.spread + camCF.UpVector * (math.random() - 0.5) * 2 * w.spread).Unit
+		table.insert(dirs, d)
+		local res = Workspace:Raycast(origin, d * w.range, params)
+		local hitPos = res and res.Position or origin + d * w.range
+		addTracer(tip, hitPos, res ~= nil)
+		if res then
+			local m = res.Instance:FindFirstAncestorOfClass("Model")
+			local isBody = m ~= nil and m:FindFirstChildOfClass("Humanoid") ~= nil
+			task.delay((hitPos - tip).Magnitude / 900, impact, hitPos, res.Normal, isBody)
+		end
+	end
+	Fire:FireServer(current, origin, dirs)
+	sound(w.sound, 0.7)
+	recoil += math.rad(w.kick)
+	kickBack = math.min(0.35, kickBack + 0.12 + w.kick * 0.04)
+	flash.Transparency = 0
+	flash.Size = Vector3.one * (0.4 + math.random() * 0.3 + (current == 2 and 0.4 or 0))
+	flashLight.Brightness = 3
+end
+
+local function tryShoot()
+	local now = os.clock()
+	if now >= nextShot then
+		nextShot = now + Config.WEAPONS[current].rate
+		shoot()
+	end
+end
+
+ContextActionService:BindAction("Atirar", function(_, state)
+	if state == Enum.UserInputState.Begin then
+		firing = true
+		tryShoot()
+	elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+		firing = false
+	end
+	return Enum.ContextActionResult.Pass
+end, true, Enum.UserInputType.MouseButton1, Enum.KeyCode.ButtonR2)
+ContextActionService:SetTitle("Atirar", "TIRO")
+ContextActionService:SetPosition("Atirar", UDim2.new(1, -170, 1, -170))
+
+local function switchTo(id: number)
+	if id ~= current and guns[id] then
+		equip(id)
+		raise = 1
+		nextShot = os.clock() + 0.25
+	end
+end
+ContextActionService:BindAction("Arma", function(_, state)
+	if state == Enum.UserInputState.Begin then
+		switchTo(current % #Config.WEAPONS + 1)
+	end
+	return Enum.ContextActionResult.Pass
+end, true, Enum.KeyCode.Q, Enum.KeyCode.ButtonY)
+ContextActionService:SetTitle("Arma", "ARMA")
+ContextActionService:SetPosition("Arma", UDim2.new(1, -250, 1, -110))
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.One then
+		switchTo(1)
+	elseif input.KeyCode == Enum.KeyCode.Two then
+		switchTo(2)
+	elseif input.KeyCode == Enum.KeyCode.Three then
+		switchTo(3)
+	elseif input.KeyCode == Enum.KeyCode.B then
+		BuyTokens:FireServer()
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseWheel then
+		switchTo((current - (input.Position.Z > 0 and 2 or 0)) % #Config.WEAPONS + 1)
+	end
+end)
+
+-- other players' shots
+Tracer.OnClientEvent:Connect(function(_shooter: Player, wid: number, origin: Vector3, ends: { Vector3 })
+	local w = Config.WEAPONS[wid]
+	for _, e in ends do
+		addTracer(origin + (e - origin).Unit * 1.5, e, true)
+	end
+	if w then
+		sound(w.sound, 0.6, origin)
+	end
+end)
+
+-- HUD ---------------------------------------------------------------------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "HUD"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local FONT = Enum.Font.Arcade
+local function label(props: { [string]: any }): TextLabel
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Font = FONT
+	l.TextColor3 = Color3.fromRGB(255, 230, 200)
+	l.TextStrokeTransparency = 0.3
+	l.TextStrokeColor3 = Color3.new(0, 0, 0)
+	for k, v in props do
+		(l :: any)[k] = v
+	end
+	l.Parent = props.Parent or gui
+	return l
+end
+
+local cross = label({ Text = "+", TextSize = 30, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(40, 40) })
+local status = label({ Text = "", TextSize = 26, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 44), Size = UDim2.fromOffset(700, 34) })
+local bossBack = Instance.new("Frame")
+bossBack.AnchorPoint = Vector2.new(0.5, 0)
+bossBack.Position = UDim2.new(0.5, 0, 0, 84)
+bossBack.Size = UDim2.fromOffset(420, 14)
+bossBack.BackgroundColor3 = Color3.fromRGB(40, 10, 10)
+bossBack.BorderSizePixel = 0
+bossBack.Visible = false
+bossBack.Parent = gui
+local bossBar = Instance.new("Frame")
+bossBar.Size = UDim2.fromScale(1, 1)
+bossBar.BackgroundColor3 = Color3.fromRGB(220, 40, 30)
+bossBar.BorderSizePixel = 0
+bossBar.Parent = bossBack
+
+local tokenBox = Instance.new("Frame")
+tokenBox.Position = UDim2.fromOffset(18, 70)
+tokenBox.Size = UDim2.fromOffset(250, 120)
+tokenBox.BackgroundColor3 = Color3.fromRGB(20, 8, 10)
+tokenBox.BackgroundTransparency = 0.25
+tokenBox.BorderSizePixel = 0
+tokenBox.Parent = gui
+local tokenLbl = label({ Text = "FICHAS 3", TextSize = 30, TextColor3 = Color3.fromRGB(255, 200, 40), Position = UDim2.fromOffset(12, 8), Size = UDim2.fromOffset(230, 34), TextXAlignment = Enum.TextXAlignment.Left, Parent = tokenBox })
+local regenLbl = label({ Text = "", TextSize = 16, Position = UDim2.fromOffset(12, 42), Size = UDim2.fromOffset(230, 20), TextXAlignment = Enum.TextXAlignment.Left, Parent = tokenBox })
+local buy = Instance.new("TextButton")
+buy.Position = UDim2.fromOffset(12, 70)
+buy.Size = UDim2.fromOffset(226, 38)
+buy.BackgroundColor3 = Color3.fromRGB(190, 30, 30)
+buy.BorderSizePixel = 0
+buy.Font = FONT
+buy.TextSize = 16
+buy.TextColor3 = Color3.new(1, 1, 1)
+buy.Text = "[B] +" .. Config.TOKEN_PRODUCT_AMOUNT .. " FICHAS (ROBUX)"
+buy.Parent = tokenBox
+buy.Activated:Connect(function()
+	BuyTokens:FireServer()
+end)
+
+local wepLbl = label({ Text = "", TextSize = 20, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -24), Size = UDim2.fromOffset(700, 28) })
+local killsLbl = label({ Text = "", TextSize = 26, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 20, 1, -24), Size = UDim2.fromOffset(300, 30), TextXAlignment = Enum.TextXAlignment.Left })
+local standLbl = label({ Text = "ARQUIBANCADA · SEM FICHA NESTA RODADA", TextSize = 22, TextColor3 = Color3.fromRGB(255, 120, 100), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 110), Size = UDim2.fromOffset(700, 30), Visible = false })
+local bigTitle = label({ Text = "", TextSize = 64, TextColor3 = Color3.fromRGB(255, 60, 40), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.32), Size = UDim2.fromOffset(900, 70), TextTransparency = 1, TextStrokeTransparency = 1 })
+local bigSub = label({ Text = "", TextSize = 24, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.32, 56), Size = UDim2.fromOffset(900, 30), TextTransparency = 1, TextStrokeTransparency = 1 })
+local feedFrame = Instance.new("Frame")
+feedFrame.AnchorPoint = Vector2.new(1, 0)
+feedFrame.Position = UDim2.new(1, -18, 0, 70)
+feedFrame.Size = UDim2.fromOffset(360, 160)
+feedFrame.BackgroundTransparency = 1
+feedFrame.Parent = gui
+local list = Instance.new("UIListLayout")
+list.HorizontalAlignment = Enum.HorizontalAlignment.Right
+list.Parent = feedFrame
+
+local announceUntil = 0
+Announce.OnClientEvent:Connect(function(title: string, sub: string, secs: number)
+	bigTitle.Text, bigSub.Text = title, sub
+	announceUntil = os.clock() + secs
+end)
+Feed.OnClientEvent:Connect(function(killer: string, victim: string)
+	local l = label({ Text = (killer ~= "" and killer .. "  ✕  " or "✕  ") .. victim, TextSize = 18, Size = UDim2.fromOffset(360, 24), TextXAlignment = Enum.TextXAlignment.Right, Parent = feedFrame })
+	if killer == player.DisplayName then
+		l.TextColor3 = Color3.fromRGB(255, 210, 60)
+	end
+	Debris:AddItem(l, 5)
+	local items = feedFrame:GetChildren()
+	if #items > 7 then
+		for _, c in items do
+			if c:IsA("TextLabel") then
+				c:Destroy()
+				break
+			end
+		end
+	end
+end)
+local hitT = 0
+Hitmark.OnClientEvent:Connect(function(_dmg: number, head: boolean)
+	hitT = 0.12
+	cross.TextColor3 = head and Color3.fromRGB(255, 220, 40) or Color3.fromRGB(255, 70, 60)
+	sound(head and "headshot" or "hit", 0.6)
+end)
+
+local function mmss(t: number): string
+	t = math.max(0, math.floor(t))
+	return string.format("%d:%02d", t // 60, t % 60)
+end
+
+-- monster limb animation -----------------------------------------------------------------
+local baseC0: { [Motor6D]: CFrame } = setmetatable({}, { __mode = "k" }) :: any
+local walkPhase: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
+local monsterFolder = Workspace:WaitForChild("Monsters")
+
+-- frame update ---------------------------------------------------------------------------
+local bob = 0
+RunService:BindToRenderStep("ArenaView", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	-- recoil: an extra pitch on top of the camera, decaying
+	recoil *= math.exp(-dt * 14)
+	if recoil > 0.0005 then
+		camera.CFrame *= CFrame.Angles(recoil, 0, 0)
+	end
+	if firing and Config.WEAPONS[current].auto then
+		tryShoot()
+	end
+	-- gun placement: walk bob, kick back, raise after switching
+	local ch = player.Character
+	local root = ch and ch:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local speed = root and (root.AssemblyLinearVelocity * Vector3.new(1, 0, 1)).Magnitude or 0
+	bob += dt * math.min(speed, 24) * 0.45
+	kickBack *= math.exp(-dt * 12)
+	raise *= math.exp(-dt * 10)
+	local mv = math.min(1, speed / 16)
+	local gunCF = camera.CFrame
+		* CFrame.new(0.95 + math.sin(bob) * 0.05 * mv, -0.95 - math.abs(math.cos(bob)) * 0.06 * mv - raise * 1.2, -1.5 + kickBack)
+		* CFrame.Angles(kickBack * 0.6, 0, 0)
+	guns[current]:PivotTo(gunCF)
+	flash.CFrame = CFrame.new(tipPosition())
+	flash.Transparency = math.min(1, flash.Transparency + dt * 18)
+	flashLight.Brightness = math.max(0, flashLight.Brightness - dt * 60)
+
+	-- tracers fly at 900 studs/s
+	for i = #tracers, 1, -1 do
+		local tr = tracers[i]
+		tr.t += dt * 900
+		local dist = (tr.to - tr.from).Magnitude
+		local head = math.min(tr.t, dist)
+		local tail = math.max(0, head - tr.len)
+		local dir = (tr.to - tr.from).Unit
+		if tail >= dist - 0.01 then
+			tr.part:Destroy()
+			table.remove(tracers, i)
+		else
+			local a, b = tr.from + dir * tail, tr.from + dir * head
+			tr.part.Size = Vector3.new(0.09, 0.09, math.max(0.05, (b - a).Magnitude))
+			tr.part.CFrame = CFrame.lookAt((a + b) / 2, b)
+		end
+	end
+
+	-- HUD
+	hitT -= dt
+	if hitT <= 0 then
+		cross.TextColor3 = Color3.fromRGB(255, 230, 200)
+		cross.Text = "+"
+	else
+		cross.Text = "×"
+	end
+	local ph = Workspace:GetAttribute("Phase") or "Intermission"
+	local tl = Workspace:GetAttribute("TimeLeft") or 0
+	if ph == "Intermission" then
+		local nm = Workspace:GetAttribute("NextMode")
+		status.Text = "INTERVALO · PRÓXIMO: " .. (nm == "PvP" and "PvP (1 FICHA)" or "SOBREVIVÊNCIA") .. " · " .. tl
+	elseif ph == "PvE" then
+		status.Text = "SOBREVIVÊNCIA · ONDA " .. (Workspace:GetAttribute("Wave") or 1) .. " · " .. mmss(tl)
+	elseif ph == "PvP" then
+		status.Text = "PvP · " .. mmss(tl) .. " · META " .. (Workspace:GetAttribute("KillTarget") or 15)
+	else
+		status.Text = "FIM DA RODADA"
+	end
+	local bhp = Workspace:GetAttribute("BossHP") or 0
+	bossBack.Visible = bhp > 0
+	bossBar.Size = UDim2.fromScale(bhp, 1)
+	local inRound = player:GetAttribute("InRound") == true
+	standLbl.Visible = ph == "PvP" and not inRound
+	killsLbl.Text = (ph == "PvP" or ph == "PvE") and ("ABATES " .. (player:GetAttribute("RoundKills") or 0)) or ""
+	tokenLbl.Text = "FICHAS " .. (player:GetAttribute("Tokens") or 0)
+	local nt = player:GetAttribute("NextToken") or 0
+	regenLbl.Text = nt > 0 and ("+1 grátis em " .. mmss(nt)) or "recarga grátis cheia"
+	local names = {}
+	for _, w in Config.WEAPONS do
+		table.insert(names, (w.id == current and "[" .. w.id .. " " .. w.name .. "]" or (w.id .. " " .. w.name)))
+	end
+	wepLbl.Text = table.concat(names, "   ")
+	local a = os.clock() < announceUntil and 0 or math.min(1, bigTitle.TextTransparency + dt * 3)
+	bigTitle.TextTransparency, bigTitle.TextStrokeTransparency = a, a
+	bigSub.TextTransparency, bigSub.TextStrokeTransparency = a, a
+
+	-- monsters: legs swing with speed, arms lunge right after an attack
+	local now = os.clock()
+	for _, m in monsterFolder:GetChildren() do
+		local r = m:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not r then
+			continue
+		end
+		local v = (r.AssemblyLinearVelocity * Vector3.new(1, 0, 1)).Magnitude
+		local ph2 = (walkPhase[m :: Model] or math.random() * 6) + dt * math.min(v, 30) * 0.5
+		walkPhase[m :: Model] = ph2
+		local amp = math.min(1, v / 8)
+		local atkAt = m:GetAttribute("Attack") :: number?
+		-- attributes use the server's clock: approximate "recent" by watching it change
+		local lunge = 0
+		if atkAt and m:GetAttribute("_seenAtk") ~= atkAt then
+			m:SetAttribute("_seenAtk", atkAt)
+			m:SetAttribute("_lungeT", now)
+		end
+		local lt = m:GetAttribute("_lungeT") :: number?
+		if lt and now - lt < 0.35 then
+			lunge = math.sin((now - lt) / 0.35 * math.pi)
+		end
+		for _, mo in r:GetChildren() do
+			if mo:IsA("Motor6D") then
+				local b = baseC0[mo]
+				if not b then
+					b = mo.C0
+					baseC0[mo] = b
+				end
+				local s = math.sin(ph2)
+				local ang = 0
+				if mo.Name == "Hip_L" then
+					ang = s * 0.75 * amp
+				elseif mo.Name == "Hip_R" then
+					ang = -s * 0.75 * amp
+				elseif mo.Name == "Sh_L" then
+					ang = -s * 0.5 * amp - lunge * 1.7
+				elseif mo.Name == "Sh_R" then
+					ang = s * 0.5 * amp - lunge * 1.4
+				end
+				mo.C0 = b * CFrame.Angles(ang, 0, 0)
+			end
+		end
+	end
+end)
+]]></string>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="16">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <float name="Gravity">196.2</float>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+  </Item>
+</roblox>
